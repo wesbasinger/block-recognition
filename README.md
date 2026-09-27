@@ -1,9 +1,7 @@
 # Cuisenaire Rod Math Game
 
-A phased computer-vision prototype for a tangible math game. The current
-implementation detects red rods (value 2) and light-green rods (value 3), then
-prompts the player to make 5 and checks that the detected total stays correct
-for three seconds.
+A computer-vision prototype for a tangible math game. Rod recognition is
+implemented in `rod_vision.py` independently of the Make 5 game loop.
 
 ## Requirements
 
@@ -21,36 +19,32 @@ python -m pip install -r requirements.txt
 
 ## Tune HSV bounds
 
-Put the red and light-green rods on the background and run:
+The optional tuner currently supports red and light-green rods. Run it with
+those rods on the gray sheet:
 
 ```bash
 python calibrate_hsv.py
 ```
 
-Adjust the low and high H, S, and V sliders until each rod is white in its mask
-and the background is black. Click the camera preview and press `p` to print
-the current bounds, then copy them to the matching constants in
-`calibrate.py`. Press `q` or `Esc` to close the calibration window.
+Adjust the low and high H, S, and V sliders, then click the camera preview and
+press `p` to print the bounds. Press `q` or `Esc` to close the calibration
+window. The ten-color profiles are in `rod_vision.py` and are tuned for the
+gray sheet and USB document camera.
 
 ## Play
 
-Place the rods on the dark mat, then run:
+Place the rods on the gray sheet, then run:
 
 ```bash
 python calibrate.py
 ```
 
-The preview shows the camera image with bounding boxes labeled `2` or `3`, plus
-the red and light-green masks. The challenge is “Make 5.” Arrange the rods so
+The preview labels detected rods with their values. Standard Cuisenaire values
+are white 1, red 2, light green 3, purple 4, yellow 5, dark green 6, black 7,
+brown 8, blue 9, and orange 10. The challenge is “Make 5.” Arrange rods so
 their detected values add up to 5, then hold them steady for three seconds to
 trigger the terminal success message. The live preview shows the current total
-and hold timer. The default HSV bounds are:
-
-- Red: lower `[165, 80, 50]`, upper `[10, 255, 255]` (hue wraps through 0)
-- Light green: lower `[35, 40, 40]`, upper `[95, 255, 255]`
-
-The masks are cleaned with erosion and dilation; contours smaller than 300
-pixels are ignored. Press `q` or `Esc` to quit.
+and hold timer. Press `q` or `Esc` to quit.
 
 If the camera is not available at `/dev/video0`, change `CAMERA_DEVICE` near
 the top of `calibrate.py` to the correct device index or path.

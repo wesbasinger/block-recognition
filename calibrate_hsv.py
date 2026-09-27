@@ -66,7 +66,7 @@ def main() -> None:
 
     cv2.namedWindow(CONTROL_WINDOW, cv2.WINDOW_NORMAL)
     cv2.namedWindow(PREVIEW_WINDOW, cv2.WINDOW_NORMAL)
-    _add_color_trackbars("Red", (165, 80, 50), (10, 255, 255))
+    _add_color_trackbars("Red", (170, 140, 80), (12, 255, 255))
     _add_color_trackbars("Light green", (35, 40, 40), (95, 255, 255))
     print("Tune until each rod is white in its mask and the mat is black.")
     print("Click the camera preview and press p to print bounds; press q or Esc to quit.")

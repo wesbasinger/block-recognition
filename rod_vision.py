@@ -15,7 +15,8 @@ class RodColorProfile:
     value: int
     lower_hsv: tuple[int, int, int]
     upper_hsv: tuple[int, int, int]
-    min_aspect_ratio: float = 1.0
+    min_aspect_ratio: float = 0.0
+    max_aspect_ratio: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -36,8 +37,8 @@ ROD_PROFILES = (
     RodColorProfile("yellow", 5, (25, 25, 170), (36, 150, 255)),
     RodColorProfile("purple", 4, (140, 55, 150), (160, 180, 255)),
     RodColorProfile("light_green", 3, (44, 55, 130), (62, 180, 255)),
-    RodColorProfile("red", 2, (170, 140, 80), (12, 255, 255)),
-    RodColorProfile("white", 1, (50, 0, 210), (100, 35, 255)),
+    RodColorProfile("red", 2, (170, 40, 80), (5, 255, 255)),
+    RodColorProfile("white", 1, (0, 0, 230), (179, 40, 255), 1.0, 2.5),
 )
 
 _OPEN_KERNEL = np.ones((3, 3), dtype=np.uint8)
@@ -114,7 +115,9 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
             rectangle_sides = cv2.minAreaRect(contour)[1]
             short_side = max(min(rectangle_sides), 1.0)
             aspect_ratio = max(rectangle_sides) / short_side
-            if aspect_ratio < profile.min_aspect_ratio:
+            minimum_aspect_ratio = profile.min_aspect_ratio or max(1.0, profile.value * 0.4)
+            maximum_aspect_ratio = profile.max_aspect_ratio or max(2.5, profile.value * 1.6)
+            if not minimum_aspect_ratio <= aspect_ratio <= maximum_aspect_ratio:
                 continue
 
             x, y, width, height = cv2.boundingRect(contour)

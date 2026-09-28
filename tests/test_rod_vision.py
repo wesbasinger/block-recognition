@@ -54,6 +54,24 @@ class DetectRodsTests(unittest.TestCase):
         self.assertGreater(black_detections[0].bbox[3], black_detections[0].bbox[2] * 5)
         self.assertGreaterEqual(black_detections[0].bbox[3], 135)
 
+    def test_shape_limits_reject_brown_as_red_and_sheet_edge_as_white(self) -> None:
+        hsv_frame = np.full((320, 400, 3), (30, 8, 150), dtype=np.uint8)
+        cv2.rectangle(hsv_frame, (40, 80), (59, 239), (8, 125, 195), -1)
+        cv2.rectangle(hsv_frame, (120, 110), (144, 159), (3, 90, 235), -1)
+        cv2.rectangle(hsv_frame, (300, 15), (389, 32), (20, 20, 245), -1)
+        cv2.rectangle(hsv_frame, (230, 140), (254, 164), (75, 20, 250), -1)
+        frame = cv2.cvtColor(hsv_frame, cv2.COLOR_HSV2BGR)
+
+        detections = detect_rods(frame)
+        by_color: dict[str, list] = {}
+        for detection in detections:
+            by_color.setdefault(detection.color_name, []).append(detection)
+
+        self.assertEqual(len(by_color.get("brown", [])), 1)
+        self.assertEqual(len(by_color.get("red", [])), 1)
+        self.assertEqual(len(by_color.get("white", [])), 1)
+        self.assertEqual(by_color["white"][0].bbox[0], 230)
+
     def test_red_profile_wraps_across_hue_zero(self) -> None:
         hsv_frame = np.full((240, 320, 3), (110, 15, 130), dtype=np.uint8)
         cv2.rectangle(hsv_frame, (40, 70), (89, 139), (179, 180, 230), -1)

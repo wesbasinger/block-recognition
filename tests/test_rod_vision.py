@@ -72,6 +72,20 @@ class DetectRodsTests(unittest.TestCase):
         self.assertEqual(len(by_color.get("white", [])), 1)
         self.assertEqual(by_color["white"][0].bbox[0], 230)
 
+    def test_splits_three_touching_light_green_rods_by_expected_length(self) -> None:
+        hsv_frame = np.full((240, 360, 3), (110, 15, 130), dtype=np.uint8)
+        for start_x in (40, 110, 180):
+            cv2.rectangle(hsv_frame, (start_x, 100), (start_x + 69, 121), (52, 95, 220), -1)
+        frame = cv2.cvtColor(hsv_frame, cv2.COLOR_HSV2BGR)
+
+        detections = [detection for detection in detect_rods(frame) if detection.color_name == "light_green"]
+
+        self.assertEqual(len(detections), 3)
+        self.assertEqual(sum(detection.value for detection in detections), 9)
+        self.assertTrue(all(detection.orientation_degrees == 0 for detection in detections))
+        self.assertTrue(all(detection.bbox[2] >= 65 for detection in detections))
+        self.assertTrue(all(type(coordinate) is int for detection in detections for coordinate in detection.bbox))
+
     def test_red_profile_wraps_across_hue_zero(self) -> None:
         hsv_frame = np.full((240, 320, 3), (110, 15, 130), dtype=np.uint8)
         cv2.rectangle(hsv_frame, (40, 70), (89, 139), (179, 180, 230), -1)

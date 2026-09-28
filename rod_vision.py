@@ -76,11 +76,60 @@ def _orientation_degrees(contour: np.ndarray) -> float:
     return degrees(atan2(float(direction_y), float(direction_x))) % 180
 
 
+def _split_contour_bounds(
+    contour: np.ndarray,
+    part_count: int,
+) -> list[tuple[tuple[int, int, int, int], float]]:
+    points = contour.reshape(-1, 2).astype(np.float32)
+    center = points.mean(axis=0)
+    centered_points = points - center
+    _, eigenvectors = cv2.PCACompute(centered_points, mean=np.zeros((1, 2), dtype=np.float32), maxComponents=2)
+    direction = eigenvectors[0]
+    normal = np.array((-direction[1], direction[0]), dtype=np.float32)
+    along = centered_points @ direction
+    across = centered_points @ normal
+    along_min = float(along.min())
+    along_max = float(along.max())
+    across_min = float(across.min())
+    across_max = float(across.max())
+    angle = degrees(atan2(float(direction[1]), float(direction[0]))) % 180
+    bounds = []
+
+    for index in range(part_count):
+        start = along_min + (along_max - along_min) * index / part_count
+        end = along_min + (along_max - along_min) * (index + 1) / part_count
+        corners = np.array(
+            (
+                center + direction * start + normal * across_min,
+                center + direction * end + normal * across_min,
+                center + direction * end + normal * across_max,
+                center + direction * start + normal * across_max,
+            )
+        )
+        x_min, y_min = np.floor(corners.min(axis=0)).astype(int)
+        x_max, y_max = np.ceil(corners.max(axis=0)).astype(int)
+        bounds.append(
+            (
+                (
+                    int(x_min),
+                    int(y_min),
+                    int(x_max - x_min + 1),
+                    int(y_max - y_min + 1),
+                ),
+                angle,
+            )
+        )
+
+    return bounds
+
+
 def detect_rods(frame: np.ndarray) -> list[RodDetection]:
     """Detect rods and return color, value, bounding box, and orientation.
 
     Orientation is measured clockwise from the image's horizontal axis in the
     range [0, 180), since a rod has no direction from one end to the other.
+    Long components are split according to each color's expected length-to-width
+    ratio, allowing same-color rods touching end-to-end to remain distinct.
     HSV profiles are tuned for the project's gray sheet and document camera.
     """
     if frame.ndim != 3 or frame.shape[2] != 3:
@@ -115,21 +164,28 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
             rectangle_sides = cv2.minAreaRect(contour)[1]
             short_side = max(min(rectangle_sides), 1.0)
             aspect_ratio = max(rectangle_sides) / short_side
+            part_count = 1 if profile.value == 1 else max(1, round(aspect_ratio / profile.value))
+            part_aspect_ratio = aspect_ratio / part_count
             minimum_aspect_ratio = profile.min_aspect_ratio or max(1.0, profile.value * 0.4)
             maximum_aspect_ratio = profile.max_aspect_ratio or max(2.5, profile.value * 1.6)
-            if not minimum_aspect_ratio <= aspect_ratio <= maximum_aspect_ratio:
+            if not minimum_aspect_ratio <= part_aspect_ratio <= maximum_aspect_ratio:
                 continue
 
-            x, y, width, height = cv2.boundingRect(contour)
-            detections.append(
-                RodDetection(
-                    color_name=profile.name,
-                    value=profile.value,
-                    bbox=(x, y, width, height),
-                    orientation_degrees=_orientation_degrees(contour),
-                    area=area,
+            if part_count == 1:
+                segment_bounds = [(cv2.boundingRect(contour), _orientation_degrees(contour))]
+            else:
+                segment_bounds = _split_contour_bounds(contour, part_count)
+
+            for bbox, orientation in segment_bounds:
+                detections.append(
+                    RodDetection(
+                        color_name=profile.name,
+                        value=profile.value,
+                        bbox=bbox,
+                        orientation_degrees=orientation,
+                        area=area / part_count,
+                    )
                 )
-            )
 
     detections.sort(key=lambda detection: (detection.bbox[1], detection.bbox[0]))
     return detections

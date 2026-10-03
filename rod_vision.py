@@ -38,7 +38,7 @@ ROD_PROFILES = (
     RodColorProfile("purple", 4, (140, 55, 150), (160, 180, 255)),
     RodColorProfile("light_green", 3, (44, 55, 130), (62, 180, 255)),
     RodColorProfile("red", 2, (170, 80, 80), (5, 255, 255)),
-    RodColorProfile("white", 1, (0, 0, 230), (179, 40, 255), 1.0, 2.5),
+    RodColorProfile("white", 1, (0, 0, 220), (179, 40, 255), 1.0, 2.5),
 )
 
 _OPEN_KERNEL = np.ones((3, 3), dtype=np.uint8)

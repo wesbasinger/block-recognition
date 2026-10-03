@@ -45,6 +45,9 @@ _MIN_CONTOUR_AREA_AT_640X480 = 250
 # Rod cross-section and plausible blob fill, as measured on real frames.
 _ROD_WIDTH_RANGE_AT_640 = (10.0, 60.0)
 _MIN_RECTANGULARITY = 0.7
+_ROD_WIDTH_AT_640 = 26.0
+_MAX_SPLIT_RODS = 4
+_SPLIT_ANGLE_STEP = 10
 
 
 def _mask_for_bounds(
@@ -148,6 +151,95 @@ def _drop_overlapping(detections: list[RodDetection]) -> list[RodDetection]:
     return kept
 
 
+def _rods_from_contour(
+    contour: np.ndarray,
+    profile: RodColorProfile,
+    min_width: float,
+    max_width: float,
+) -> list[RodDetection]:
+    area = cv2.contourArea(contour)
+    rectangle_sides = cv2.minAreaRect(contour)[1]
+    short_side = max(min(rectangle_sides), 1.0)
+    if not min_width <= short_side <= max_width:
+        return []
+    if area / (rectangle_sides[0] * rectangle_sides[1]) < _MIN_RECTANGULARITY:
+        return []
+    aspect_ratio = max(rectangle_sides) / short_side
+    part_count = 1 if profile.value == 1 else max(1, round(aspect_ratio / profile.value))
+    part_aspect_ratio = aspect_ratio / part_count
+    minimum_aspect_ratio = profile.min_aspect_ratio or max(1.0, profile.value * 0.4)
+    maximum_aspect_ratio = profile.max_aspect_ratio or max(2.5, profile.value * 1.6)
+    if not minimum_aspect_ratio <= part_aspect_ratio <= maximum_aspect_ratio:
+        return []
+
+    if part_count == 1:
+        segment_bounds = [(cv2.boundingRect(contour), _orientation_degrees(contour))]
+    else:
+        segment_bounds = _split_contour_bounds(contour, part_count)
+    return [
+        RodDetection(
+            color_name=profile.name,
+            value=profile.value,
+            bbox=bbox,
+            orientation_degrees=orientation,
+            area=area / part_count,
+        )
+        for bbox, orientation in segment_bounds
+    ]
+
+
+def _line_kernel(length: int, angle_degrees: float) -> np.ndarray:
+    size = length | 1
+    center = size // 2
+    kernel = np.zeros((size, size), dtype=np.uint8)
+    dx = np.cos(np.radians(angle_degrees)) * center
+    dy = np.sin(np.radians(angle_degrees)) * center
+    cv2.line(
+        kernel,
+        (round(center - dx), round(center - dy)),
+        (round(center + dx), round(center + dy)),
+        1,
+        1,
+    )
+    return kernel
+
+
+def _split_by_line_opening(
+    contour: np.ndarray,
+    profile: RodColorProfile,
+    scale: float,
+) -> list[np.ndarray]:
+    """Separate rods that touch at junctions by keeping only long straight runs."""
+    x, y, w, h = cv2.boundingRect(contour)
+    pad = 2
+    offset = np.array((x - pad, y - pad))
+    blob = np.zeros((h + 2 * pad, w + 2 * pad), dtype=np.uint8)
+    cv2.drawContours(blob, [contour - offset], -1, 255, -1)
+
+    rod_width = _ROD_WIDTH_AT_640 * scale
+    length = int(max(1.5 * rod_width, 0.85 * profile.value * rod_width))
+    candidates = []
+    for angle in range(0, 180, _SPLIT_ANGLE_STEP):
+        opened = cv2.morphologyEx(blob, cv2.MORPH_OPEN, _line_kernel(length, angle))
+        found, _ = cv2.findContours(opened, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        candidates.extend((cv2.contourArea(c), c) for c in found)
+
+    kept: list[tuple[int, np.ndarray, np.ndarray]] = []
+    for area, candidate in sorted(candidates, key=lambda item: -item[0]):
+        if area <= 0:
+            continue
+        mask = np.zeros(blob.shape, dtype=np.uint8)
+        cv2.drawContours(mask, [candidate], -1, 1, -1)
+        pixels = int(mask.sum())
+        if any(
+            np.count_nonzero(mask & other_mask) > 0.5 * min(pixels, other_pixels)
+            for other_pixels, other_mask, _ in kept
+        ):
+            continue
+        kept.append((pixels, mask, candidate))
+    return [candidate + offset for _, _, candidate in kept]
+
+
 def detect_rods(frame: np.ndarray) -> list[RodDetection]:
     """Detect rods and return color, value, bounding box, and orientation.
 
@@ -192,35 +284,11 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
             if area < min_contour_area:
                 continue
 
-            rectangle_sides = cv2.minAreaRect(contour)[1]
-            short_side = max(min(rectangle_sides), 1.0)
-            if not min_width <= short_side <= max_width:
-                continue
-            if area / (rectangle_sides[0] * rectangle_sides[1]) < _MIN_RECTANGULARITY:
-                continue
-            aspect_ratio = max(rectangle_sides) / short_side
-            part_count = 1 if profile.value == 1 else max(1, round(aspect_ratio / profile.value))
-            part_aspect_ratio = aspect_ratio / part_count
-            minimum_aspect_ratio = profile.min_aspect_ratio or max(1.0, profile.value * 0.4)
-            maximum_aspect_ratio = profile.max_aspect_ratio or max(2.5, profile.value * 1.6)
-            if not minimum_aspect_ratio <= part_aspect_ratio <= maximum_aspect_ratio:
-                continue
-
-            if part_count == 1:
-                segment_bounds = [(cv2.boundingRect(contour), _orientation_degrees(contour))]
-            else:
-                segment_bounds = _split_contour_bounds(contour, part_count)
-
-            for bbox, orientation in segment_bounds:
-                detections.append(
-                    RodDetection(
-                        color_name=profile.name,
-                        value=profile.value,
-                        bbox=bbox,
-                        orientation_degrees=orientation,
-                        area=area / part_count,
-                    )
-                )
+            found = _rods_from_contour(contour, profile, min_width, max_width)
+            if not found and profile.name != "black" and area <= _MAX_SPLIT_RODS * profile.value * (_ROD_WIDTH_AT_640 * scale) ** 2:
+                for piece in _split_by_line_opening(contour, profile, scale):
+                    found.extend(_rods_from_contour(piece, profile, min_width, max_width))
+            detections.extend(found)
 
     detections = _drop_overlapping(detections)
     detections.sort(key=lambda detection: (detection.bbox[1], detection.bbox[0]))

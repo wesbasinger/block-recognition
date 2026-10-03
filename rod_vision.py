@@ -31,13 +31,13 @@ class RodDetection:
 ROD_PROFILES = (
     RodColorProfile("orange", 10, (12, 80, 110), (27, 255, 255)),
     RodColorProfile("blue", 9, (98, 120, 60), (120, 255, 255)),
-    RodColorProfile("brown", 8, (0, 45, 90), (12, 139, 245)),
-    RodColorProfile("black", 7, (98, 40, 75), (107, 100, 170), 4.5),
-    RodColorProfile("dark_green", 6, (90, 55, 130), (98, 220, 255)),
+    RodColorProfile("brown", 8, (0, 20, 90), (12, 139, 245)),
+    RodColorProfile("black", 7, (90, 15, 90), (105, 85, 160), 4.5),
+    RodColorProfile("dark_green", 6, (75, 85, 130), (98, 220, 255)),
     RodColorProfile("yellow", 5, (25, 25, 170), (36, 150, 255)),
     RodColorProfile("purple", 4, (140, 55, 150), (160, 180, 255)),
     RodColorProfile("light_green", 3, (44, 55, 130), (62, 180, 255)),
-    RodColorProfile("red", 2, (170, 40, 80), (5, 255, 255)),
+    RodColorProfile("red", 2, (170, 80, 80), (5, 255, 255)),
     RodColorProfile("white", 1, (0, 0, 230), (179, 40, 255), 1.0, 2.5),
 )
 
@@ -123,6 +123,30 @@ def _split_contour_bounds(
     return bounds
 
 
+def _overlap_over_smaller(a: RodDetection, b: RodDetection) -> float:
+    ax, ay, aw, ah = a.bbox
+    bx, by, bw, bh = b.bbox
+    width = min(ax + aw, bx + bw) - max(ax, bx)
+    height = min(ay + ah, by + bh) - max(ay, by)
+    if width <= 0 or height <= 0:
+        return 0.0
+    return width * height / min(aw * ah, bw * bh)
+
+
+def _drop_overlapping(detections: list[RodDetection]) -> list[RodDetection]:
+    # Different colors claiming the same rod: keep the larger-area one.
+    kept: list[RodDetection] = []
+    for detection in sorted(detections, key=lambda d: d.area, reverse=True):
+        if any(
+            other.color_name != detection.color_name
+            and _overlap_over_smaller(detection, other) > 0.5
+            for other in kept
+        ):
+            continue
+        kept.append(detection)
+    return kept
+
+
 def detect_rods(frame: np.ndarray) -> list[RodDetection]:
     """Detect rods and return color, value, bounding box, and orientation.
 
@@ -187,5 +211,6 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
                     )
                 )
 
+    detections = _drop_overlapping(detections)
     detections.sort(key=lambda detection: (detection.bbox[1], detection.bbox[0]))
     return detections

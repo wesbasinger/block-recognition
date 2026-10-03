@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 
-CAMERA_DEVICE = "/dev/video0"
+CAMERA_DEVICE = "/dev/video2"
 CONTROL_WINDOW = "HSV calibration controls"
 PREVIEW_WINDOW = "Camera and color masks"
 

@@ -10,7 +10,7 @@ from rod_vision import RodDetection, detect_rods
 import numpy as np
 
 
-CAMERA_DEVICE = "/dev/video0"
+CAMERA_DEVICE = "/dev/video2"
 PREVIEW_WINDOW = "Cuisenaire rod detection"
 TARGET_SUM = 5
 SUCCESS_HOLD_SECONDS = 3.0

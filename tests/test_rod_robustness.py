@@ -212,6 +212,13 @@ class RealFrameRegressionTests(unittest.TestCase):
         self.assertEqual(_counts(detections), {name: 1 for name in SAMPLED})
         self.assertEqual(sum(d.value for d in detections), 55)
 
+    def test_parchment_empty_mat_has_no_detections(self) -> None:
+        for name in ("parchment_empty_mat.png", "parchment_empty_mat_2.png"):
+            with self.subTest(frame=name):
+                frame = cv2.imread(str(FIXTURES / name))
+                self.assertIsNotNone(frame)
+                self.assertEqual(detect_rods(frame), [])
+
     def test_parchment_single_purple_rod(self) -> None:
         frame = cv2.imread(str(FIXTURES / "parchment_single_purple.png"))
         self.assertIsNotNone(frame)

@@ -32,7 +32,7 @@ ROD_PROFILES = (
     RodColorProfile("orange", 10, (12, 80, 110), (27, 255, 255)),
     RodColorProfile("blue", 9, (98, 120, 60), (120, 255, 255)),
     RodColorProfile("brown", 8, (0, 20, 90), (12, 139, 245)),
-    RodColorProfile("black", 7, (90, 15, 90), (105, 85, 160), 4.5),
+    RodColorProfile("black", 7, (90, 25, 60), (110, 120, 142), 4.5),
     RodColorProfile("dark_green", 6, (75, 85, 130), (98, 220, 255)),
     RodColorProfile("yellow", 5, (25, 25, 170), (36, 150, 255)),
     RodColorProfile("purple", 4, (135, 22, 150), (165, 180, 255)),
@@ -46,6 +46,12 @@ _MIN_CONTOUR_AREA_AT_640X480 = 250
 _ROD_WIDTH_RANGE_AT_640 = (10.0, 60.0)
 _MIN_RECTANGULARITY = 0.7
 _ROD_WIDTH_AT_640 = 26.0
+_BLACK_NEUTRAL = ((0, 0, 5), (179, 255, 110))
+# Glossy black rods vary in brightness; a rod is any pixel clearly darker than its wide-area background.
+_BLACK_CONTRAST_KERNEL_AT_640 = 75
+_BLACK_CONTRAST_THRESHOLD = 25
+_BLACK_CONTRAST_MAX_SATURATION = 120
+_BLACK_CONTRAST_MAX_VALUE = 157
 _MAX_SPLIT_RODS = 4
 _SPLIT_ANGLE_STEP = 10
 
@@ -149,6 +155,22 @@ def _drop_overlapping(detections: list[RodDetection]) -> list[RodDetection]:
             continue
         kept.append(detection)
     return kept
+
+
+def _locally_dark_mask(hsv_frame: np.ndarray, scale: float) -> np.ndarray:
+    # Median background tracks the mat; unlike a max filter, bright rods don't lift it.
+    value = hsv_frame[..., 2]
+    shrink = 4
+    small = cv2.resize(value, None, fx=1 / shrink, fy=1 / shrink, interpolation=cv2.INTER_AREA)
+    window = (round(_BLACK_CONTRAST_KERNEL_AT_640 * scale / shrink) | 1)
+    background = cv2.resize(cv2.medianBlur(small, window), (value.shape[1], value.shape[0]))
+    darker = background.astype(np.int16) - value.astype(np.int16)
+    dark = (
+        (darker > _BLACK_CONTRAST_THRESHOLD)
+        & (hsv_frame[..., 1] < _BLACK_CONTRAST_MAX_SATURATION)
+        & (value < _BLACK_CONTRAST_MAX_VALUE)
+    )
+    return dark.astype(np.uint8) * 255
 
 
 def _rods_from_contour(
@@ -266,15 +288,23 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
     min_width = _ROD_WIDTH_RANGE_AT_640[0] * scale
     max_width = _ROD_WIDTH_RANGE_AT_640[1] * scale
 
+    passes = []
     for profile in ROD_PROFILES:
         mask = _mask_for_bounds(hsv_frame, profile.lower_hsv, profile.upper_hsv)
         if profile.name == "black":
             dark_neutral_mask = cv2.inRange(
                 hsv_frame,
-                np.array((0, 0, 45), dtype=np.uint8),
-                np.array((179, 55, 110), dtype=np.uint8),
+                np.array(_BLACK_NEUTRAL[0], dtype=np.uint8),
+                np.array(_BLACK_NEUTRAL[1], dtype=np.uint8),
             )
-            mask = cv2.bitwise_or(mask, dark_neutral_mask)
+            passes.append((profile, cv2.bitwise_or(mask, dark_neutral_mask), False))
+            # Separate pass: merging with the rule above fuses adjacent dark rods.
+            passes.append((profile, _locally_dark_mask(hsv_frame, scale), True))
+        else:
+            passes.append((profile, mask, False))
+
+    for profile, mask, only_new in passes:
+        first_pass_count = len(detections)
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, open_kernel)
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, close_kernel)
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -285,9 +315,17 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
                 continue
 
             found = _rods_from_contour(contour, profile, min_width, max_width)
-            if not found and profile.name != "black" and area <= _MAX_SPLIT_RODS * profile.value * (_ROD_WIDTH_AT_640 * scale) ** 2:
+            if not found and area <= _MAX_SPLIT_RODS * profile.value * (_ROD_WIDTH_AT_640 * scale) ** 2:
                 for piece in _split_by_line_opening(contour, profile, scale):
                     found.extend(_rods_from_contour(piece, profile, min_width, max_width))
+            if only_new:
+                found = [
+                    rod for rod in found
+                    if not any(
+                        other.color_name == rod.color_name and _overlap_over_smaller(rod, other) > 0.5
+                        for other in detections[:first_pass_count]
+                    )
+                ]
             detections.extend(found)
 
     detections = _drop_overlapping(detections)

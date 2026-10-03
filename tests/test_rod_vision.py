@@ -8,7 +8,7 @@ from rod_vision import detect_rods
 
 class DetectRodsTests(unittest.TestCase):
     def test_detects_all_ten_colors_with_values_and_orientation(self) -> None:
-        hsv_frame = np.full((480, 640, 3), (110, 15, 130), dtype=np.uint8)
+        hsv_frame = np.full((480, 640, 3), (15, 6, 175), dtype=np.uint8)
         rods = (
             ("orange", 10, (19, 160, 220)),
             ("blue", 9, (108, 210, 210)),

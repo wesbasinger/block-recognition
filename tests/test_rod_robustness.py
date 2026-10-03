@@ -226,6 +226,13 @@ class RealFrameRegressionTests(unittest.TestCase):
                 self.assertIsNotNone(frame)
                 self.assertEqual(_counts(detect_rods(frame)), {"blue": 3})
 
+    def test_three_black_rods_on_real_frames(self) -> None:
+        for name in ("black_three_a.png", "black_three_b.png", "black_three_c.png"):
+            with self.subTest(frame=name):
+                frame = cv2.imread(str(FIXTURES / name))
+                self.assertIsNotNone(frame)
+                self.assertEqual(_counts(detect_rods(frame)), {"black": 3})
+
     def test_parchment_single_purple_rod(self) -> None:
         frame = cv2.imread(str(FIXTURES / "parchment_single_purple.png"))
         self.assertIsNotNone(frame)

@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
+from camera import open_camera
 from rod_vision import RodDetection, detect_rods
-import numpy as np
 
 
 CAMERA_DEVICE = "/dev/video2"
 PREVIEW_WINDOW = "Cuisenaire rod detection"
 TARGET_SUM = 5
 SUCCESS_HOLD_SECONDS = 3.0
+CAPTURE_DIR = Path(__file__).parent / "captures"
 
 
 DISPLAY_COLORS = {
@@ -79,13 +81,11 @@ def _update_game_state(
 
 
 def main() -> None:
-    capture = cv2.VideoCapture(CAMERA_DEVICE)
-    if not capture.isOpened():
-        raise SystemExit(f"Could not open camera {CAMERA_DEVICE!r}.")
+    capture = open_camera(CAMERA_DEVICE)
 
     cv2.namedWindow(PREVIEW_WINDOW, cv2.WINDOW_NORMAL)
     print(f"Make {TARGET_SUM}! Hold the matching rods steady for three seconds.")
-    print("Press q or Esc in the preview to quit.")
+    print("Press s to save the raw frame, q or Esc to quit.")
     hold_started = None
     success_announced = False
 
@@ -101,6 +101,7 @@ def main() -> None:
                 continue
 
             detections = detect_rods(frame)
+            raw_frame = frame.copy()
             _draw_detections(frame, detections)
             detected_total = sum(detection.value for detection in detections)
 
@@ -140,6 +141,11 @@ def main() -> None:
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27):
                 break
+            if key == ord("s"):
+                CAPTURE_DIR.mkdir(exist_ok=True)
+                path = CAPTURE_DIR / f"frame_{time.strftime('%H%M%S')}.png"
+                cv2.imwrite(str(path), raw_frame)
+                print(f"Saved {path}", flush=True)
     finally:
         capture.release()
         cv2.destroyAllWindows()

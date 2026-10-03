@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+from camera import open_camera
 
 
 CAMERA_DEVICE = "/dev/video2"
@@ -60,9 +61,7 @@ def _print_bounds() -> None:
 
 
 def main() -> None:
-    capture = cv2.VideoCapture(CAMERA_DEVICE)
-    if not capture.isOpened():
-        raise SystemExit(f"Could not open camera {CAMERA_DEVICE!r}.")
+    capture = open_camera(CAMERA_DEVICE)
 
     cv2.namedWindow(CONTROL_WINDOW, cv2.WINDOW_NORMAL)
     cv2.namedWindow(PREVIEW_WINDOW, cv2.WINDOW_NORMAL)

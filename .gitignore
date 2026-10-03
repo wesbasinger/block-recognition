@@ -11,5 +11,6 @@ env/
 *.egg-info/
 dist/
 build/
+captures/
 .idea/
 .vscode/

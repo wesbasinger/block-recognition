@@ -35,7 +35,7 @@ ROD_PROFILES = (
     RodColorProfile("black", 7, (90, 15, 90), (105, 85, 160), 4.5),
     RodColorProfile("dark_green", 6, (75, 85, 130), (98, 220, 255)),
     RodColorProfile("yellow", 5, (25, 25, 170), (36, 150, 255)),
-    RodColorProfile("purple", 4, (140, 55, 150), (160, 180, 255)),
+    RodColorProfile("purple", 4, (140, 68, 150), (160, 180, 255)),
     RodColorProfile("light_green", 3, (44, 55, 130), (62, 180, 255)),
     RodColorProfile("red", 2, (170, 80, 80), (5, 255, 255)),
     RodColorProfile("white", 1, (0, 0, 220), (179, 40, 255), 1.0, 2.5),

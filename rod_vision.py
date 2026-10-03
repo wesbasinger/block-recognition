@@ -33,7 +33,7 @@ ROD_PROFILES = (
     RodColorProfile("blue", 9, (98, 120, 60), (120, 255, 255)),
     RodColorProfile("brown", 8, (0, 20, 90), (12, 139, 245)),
     RodColorProfile("black", 7, (90, 25, 60), (110, 120, 142), 4.5),
-    RodColorProfile("dark_green", 6, (75, 85, 130), (98, 220, 255)),
+    RodColorProfile("dark_green", 6, (75, 60, 50), (96, 255, 255)),
     RodColorProfile("yellow", 5, (25, 25, 170), (36, 150, 255)),
     RodColorProfile("purple", 4, (135, 22, 150), (165, 180, 255)),
     RodColorProfile("light_green", 3, (44, 55, 130), (62, 180, 255)),
@@ -52,6 +52,7 @@ _BLACK_CONTRAST_KERNEL_AT_640 = 75
 _BLACK_CONTRAST_THRESHOLD = 25
 _BLACK_CONTRAST_MAX_SATURATION = 120
 _BLACK_CONTRAST_MAX_VALUE = 157
+_BLACK_MAX_MEDIAN_SATURATION = 100
 _MAX_SPLIT_RODS = 4
 _SPLIT_ANGLE_STEP = 10
 
@@ -171,6 +172,13 @@ def _locally_dark_mask(hsv_frame: np.ndarray, scale: float) -> np.ndarray:
         & (value < _BLACK_CONTRAST_MAX_VALUE)
     )
     return dark.astype(np.uint8) * 255
+
+
+def _median_saturation(hsv_frame: np.ndarray, contour: np.ndarray) -> float:
+    x, y, w, h = cv2.boundingRect(contour)
+    mask = np.zeros((h, w), dtype=np.uint8)
+    cv2.drawContours(mask, [contour - (x, y)], -1, 255, -1)
+    return float(np.median(hsv_frame[y : y + h, x : x + w, 1][mask > 0]))
 
 
 def _rods_from_contour(
@@ -314,6 +322,8 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
             if area < min_contour_area:
                 continue
 
+            if profile.name == "black" and _median_saturation(hsv_frame, contour) > _BLACK_MAX_MEDIAN_SATURATION:
+                continue
             found = _rods_from_contour(contour, profile, min_width, max_width)
             if not found and area <= _MAX_SPLIT_RODS * profile.value * (_ROD_WIDTH_AT_640 * scale) ** 2:
                 for piece in _split_by_line_opening(contour, profile, scale):

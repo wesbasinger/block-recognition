@@ -35,15 +35,16 @@ ROD_PROFILES = (
     RodColorProfile("black", 7, (90, 15, 90), (105, 85, 160), 4.5),
     RodColorProfile("dark_green", 6, (75, 85, 130), (98, 220, 255)),
     RodColorProfile("yellow", 5, (25, 25, 170), (36, 150, 255)),
-    RodColorProfile("purple", 4, (140, 68, 150), (160, 180, 255)),
+    RodColorProfile("purple", 4, (135, 22, 150), (165, 180, 255)),
     RodColorProfile("light_green", 3, (44, 55, 130), (62, 180, 255)),
     RodColorProfile("red", 2, (170, 80, 80), (5, 255, 255)),
     RodColorProfile("white", 1, (0, 0, 220), (179, 40, 255), 1.0, 2.5),
 )
 
-_OPEN_KERNEL = np.ones((3, 3), dtype=np.uint8)
-_CLOSE_KERNEL = np.ones((7, 7), dtype=np.uint8)
 _MIN_CONTOUR_AREA_AT_640X480 = 250
+# Rod cross-section and plausible blob fill, as measured on real frames.
+_ROD_WIDTH_RANGE_AT_640 = (10.0, 60.0)
+_MIN_RECTANGULARITY = 0.7
 
 
 def _mask_for_bounds(
@@ -166,6 +167,12 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
         round(_MIN_CONTOUR_AREA_AT_640X480 * frame_area / (640 * 480)),
     )
     detections = []
+    scale = frame.shape[1] / 640
+    open_kernel = np.ones((3, 3), dtype=np.uint8)
+    close_size = 7
+    close_kernel = np.ones((close_size, close_size), dtype=np.uint8)
+    min_width = _ROD_WIDTH_RANGE_AT_640[0] * scale
+    max_width = _ROD_WIDTH_RANGE_AT_640[1] * scale
 
     for profile in ROD_PROFILES:
         mask = _mask_for_bounds(hsv_frame, profile.lower_hsv, profile.upper_hsv)
@@ -176,8 +183,8 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
                 np.array((179, 55, 110), dtype=np.uint8),
             )
             mask = cv2.bitwise_or(mask, dark_neutral_mask)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, _OPEN_KERNEL)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _CLOSE_KERNEL)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, open_kernel)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, close_kernel)
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         for contour in contours:
@@ -187,6 +194,10 @@ def detect_rods(frame: np.ndarray) -> list[RodDetection]:
 
             rectangle_sides = cv2.minAreaRect(contour)[1]
             short_side = max(min(rectangle_sides), 1.0)
+            if not min_width <= short_side <= max_width:
+                continue
+            if area / (rectangle_sides[0] * rectangle_sides[1]) < _MIN_RECTANGULARITY:
+                continue
             aspect_ratio = max(rectangle_sides) / short_side
             part_count = 1 if profile.value == 1 else max(1, round(aspect_ratio / profile.value))
             part_aspect_ratio = aspect_ratio / part_count

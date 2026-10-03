@@ -87,9 +87,9 @@ class DetectRodsTests(unittest.TestCase):
         self.assertTrue(all(type(coordinate) is int for detection in detections for coordinate in detection.bbox))
 
     def test_red_profile_wraps_across_hue_zero(self) -> None:
-        hsv_frame = np.full((240, 320, 3), (110, 15, 130), dtype=np.uint8)
-        cv2.rectangle(hsv_frame, (40, 70), (89, 139), (179, 180, 230), -1)
-        cv2.rectangle(hsv_frame, (190, 70), (239, 139), (2, 180, 230), -1)
+        hsv_frame = np.full((480, 640, 3), (110, 15, 130), dtype=np.uint8)
+        cv2.rectangle(hsv_frame, (80, 140), (101, 189), (179, 180, 230), -1)
+        cv2.rectangle(hsv_frame, (380, 140), (401, 189), (2, 180, 230), -1)
         frame = cv2.cvtColor(hsv_frame, cv2.COLOR_HSV2BGR)
 
         red_detections = [detection for detection in detect_rods(frame) if detection.color_name == "red"]

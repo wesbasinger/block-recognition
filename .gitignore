@@ -14,3 +14,7 @@ build/
 captures/
 .idea/
 .vscode/
+# Rig calibration: measured per camera, mat and lighting, not shared
+grid_corners.json
+cell_references.json
+capture_*.png

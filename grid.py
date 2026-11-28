@@ -1,0 +1,179 @@
+"""Warp a camera frame onto the printed grid and cut it into cells.
+
+Blocks sit on a 1 cm grid against a corner fence, so the geometry is fixed:
+the four grid corners in the frame map to a square top-down image in which
+every cell is the same size, whatever angle the camera sits at. Rods then
+become runs of same-colored cells instead of blobs at arbitrary angles.
+
+Reading the corners from printed fiducial marks comes with the tray. Until
+then they are picked once by hand and stored in a JSON file, which is also
+what a fiducial detector would hand to warp_to_grid.
+
+Pick the corners:  python grid.py /dev/video2
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+CORNERS_FILE = "grid_corners.json"
+
+# Trimmed off every side of a cell before its color is sampled, as a fraction
+# of the cell. Keeps printed grid lines, the fence shadow and a neighbouring
+# rod's edge out of the patch even when the warp is a little off.
+CELL_INSET = 0.3
+
+
+@dataclass(frozen=True)
+class GridSpec:
+    """The grid being warped to, in cells and in warped pixels per cell."""
+
+    rows: int = 10
+    cols: int = 10
+    cell_pixels: int = 32
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return self.cols * self.cell_pixels, self.rows * self.cell_pixels
+
+
+DEFAULT_SPEC = GridSpec()
+
+
+def order_corners(points) -> np.ndarray:
+    """Return the four corners as top-left, top-right, bottom-right, bottom-left."""
+    corners = np.asarray(points, dtype=np.float32).reshape(4, 2)
+    # x+y is smallest at the top-left and largest at the bottom-right; y-x
+    # splits the other two. No angles needed, and clicking order doesn't matter.
+    total = corners.sum(axis=1)
+    difference = corners[:, 1] - corners[:, 0]
+    ordered = np.array(
+        (
+            corners[total.argmin()],
+            corners[difference.argmin()],
+            corners[total.argmax()],
+            corners[difference.argmax()],
+        ),
+        dtype=np.float32,
+    )
+    if len({tuple(corner) for corner in ordered}) != 4:
+        raise ValueError(f"corners are degenerate, got {corners.tolist()}")
+    return ordered
+
+
+def grid_homography(points, spec: GridSpec = DEFAULT_SPEC) -> np.ndarray:
+    width, height = spec.size
+    target = np.array(
+        ((0, 0), (width, 0), (width, height), (0, height)), dtype=np.float32
+    )
+    return cv2.getPerspectiveTransform(order_corners(points), target)
+
+
+def warp_to_grid(frame: np.ndarray, points, spec: GridSpec = DEFAULT_SPEC) -> np.ndarray:
+    """Warp the quad named by `points` to a top-down image of the whole grid."""
+    if frame.ndim != 3 or frame.shape[2] != 3:
+        raise ValueError("frame must be a three-channel BGR image")
+    # INTER_AREA averages the many camera pixels that fall in one warped pixel,
+    # which costs nothing here and quiets sensor noise before classification.
+    return cv2.warpPerspective(
+        frame, grid_homography(points, spec), spec.size, flags=cv2.INTER_AREA
+    )
+
+
+def cell_patch(
+    warped: np.ndarray,
+    row: int,
+    col: int,
+    spec: GridSpec = DEFAULT_SPEC,
+    inset: float = CELL_INSET,
+) -> np.ndarray:
+    """The center of one cell of a warped grid image."""
+    if not 0 <= row < spec.rows or not 0 <= col < spec.cols:
+        raise IndexError(f"cell ({row}, {col}) is outside {spec.rows}x{spec.cols}")
+    margin = round(spec.cell_pixels * inset)
+    side = spec.cell_pixels - 2 * margin
+    if side < 1:
+        raise ValueError(f"inset {inset} leaves no pixels of a {spec.cell_pixels} px cell")
+    top = row * spec.cell_pixels + margin
+    left = col * spec.cell_pixels + margin
+    return warped[top : top + side, left : left + side]
+
+
+def save_corners(path: str | Path, points) -> None:
+    ordered = order_corners(points)
+    text = json.dumps({"corners": ordered.tolist()}, indent=2)
+    Path(path).write_text(f"{text}\n")
+
+
+def load_corners(path: str | Path) -> np.ndarray:
+    data = json.loads(Path(path).read_text())
+    return order_corners(data["corners"])
+
+
+def _pick_corners(device: str, fmt: str, path: str) -> int:
+    """Click the four grid corners on a live preview, then save them."""
+    from camera import open_camera
+
+    window = "grid corners"
+    picked: list[tuple[int, int]] = []
+
+    def on_mouse(event, x, y, _flags, _param) -> None:
+        if event == cv2.EVENT_LBUTTONDOWN and len(picked) < 4:
+            picked.append((x, y))
+
+    capture = open_camera(device, fmt)
+    cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+    cv2.setMouseCallback(window, on_mouse)
+    print("Click the four outer corners of the grid in any order.")
+    print("Backspace undoes the last one, Enter saves, Esc quits.")
+
+    while True:
+        ok, frame = capture.read()
+        if not ok:
+            print("FAIL: no frames read")
+            capture.release()
+            cv2.destroyAllWindows()
+            return 1
+        preview = frame.copy()
+        for index, point in enumerate(picked):
+            cv2.circle(preview, point, 6, (0, 255, 255), -1)
+            cv2.putText(preview, str(index + 1), (point[0] + 9, point[1] - 9),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+        if len(picked) == 4:
+            ordered = order_corners(picked).astype(int)
+            cv2.polylines(preview, [ordered], True, (0, 255, 255), 2)
+        cv2.imshow(window, preview)
+
+        key = cv2.waitKey(30) & 0xFF
+        if key == 27:
+            capture.release()
+            cv2.destroyAllWindows()
+            return 1
+        if key == 8 and picked:
+            picked.pop()
+        if key in (13, 10) and len(picked) == 4:
+            break
+
+    capture.release()
+    cv2.destroyAllWindows()
+    save_corners(path, picked)
+    print(f"saved {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    import argparse
+
+    from camera import FORMATS
+
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("device", nargs="?", default="/dev/video2")
+    parser.add_argument("--format", choices=FORMATS, default="MJPG")
+    parser.add_argument("--out", default=CORNERS_FILE, help="where to save the corners")
+    args = parser.parse_args()
+    raise SystemExit(_pick_corners(args.device, args.format, args.out))

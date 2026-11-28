@@ -72,6 +72,18 @@ Code: `block-recognition/` (git repo). Built as a "Make 5" tangible math game.
 - **Shadows:** the camera head casts the same large shadow in every frame, and each rod casts a side shadow.
 - **Easier colors:** bright colors on a clear mat (orange, blue, purple) were mostly right.
 
+**Check of the grid classifier against real captures (Nov 2026).** No tray exists yet, so the grid warp cannot be run on real frames at all. The color side was checked instead by sampling rod centers from `captures/` with the old detector, calibrating a reference table on half the frames and scoring the other half. Not an accuracy figure — the patches are detector output on a gridless mat, and the black samples inherit the detector's own black failures — but it separates a calibration problem from a lighting one:
+
+| | shipped table | calibrated on held-out frames |
+|---|---|---|
+| Bare mat | 0% | 100% |
+| Blue | 37% | 90% |
+| Dark green | 5% | 54% |
+| Black | 35% | 15% |
+
+- **The shipped reference table does not describe these captures.** The bare mat sits 22 Lab units from the table's own `mat` entry, while drifting only 0–1 units between frames in a session. So the colors are stable within a session and simply need measuring per rig; they cannot be shipped as constants.
+- **Black is not a color under this lighting.** Measured black and dark green centers are 34 Lab units apart, but black's own spread is 37 — wider than the gap between the two. Calibrating made black *worse* because it moved the two references closer together. A glossy black rod reflecting an uncontrolled room is a smear, not a point, and no reference-color rule can fix that. This is a lighting fix, not a software one.
+
 ### Lessons for the next version
 
 1. **Lighting is the root problem.** Auto exposure/white balance plus room light means fixed HSV ranges drift. Lock the camera and control the light before retuning anything.
@@ -114,7 +126,8 @@ At full size, a 1080p camera covering 63 cm gives roughly 17–30 pixels per 1 c
    - Run the current `rod_vision.py` on it to get a baseline accuracy number.
    - Decide which view to use.
 1. **MVP.**
-   - Grid-cell classifier: warp the image to the grid, classify each cell, group cells into rods. Compare it to the baseline.
+   - Grid-cell classifier: warp the image to the grid, classify each cell, group cells into rods. Compare it to the baseline. Warp and per-cell classification are built (`grid.py`, `cell_classifier.py`, 26 unit tests); still to do are grouping runs of cells into rods, the block-list JSON, and measuring any of it on real frames, which needs the tray.
+   - Measure the reference color table on the finished rig with `sample_references` and save it; the table in the module is a room-light placeholder that misreads a bare mat.
    - 10 × 10 grid, Cuisenaire rods, single layer, block-list JSON output.
    - The existing Make 5 game reads the block-list JSON and plays correctly.
    - Must meet the success criteria above.
@@ -155,6 +168,8 @@ At full size, a 1080p camera covering 63 cm gives roughly 17–30 pixels per 1 c
 - `block-recognition/`: first camera prototype (git repo; see "Camera prototype so far"). Starting point for Phase 0.
   - `rod_vision.py`: detector. `detect_rods(frame)` returns color, value, pixel bounding box and angle.
   - `camera.py`: opens the camera (V4L2, 1280 × 960; YUYV 5 fps for captures, MJPG 30 fps for preview) with exposure, white balance, gain and all other image controls locked via `v4l2-ctl`, then reads them back and warns on mismatch. `python camera.py /dev/video2` checks the camera; `--sweep` steps the exposure under the current light and suggests a value for `EXPOSURE_TIME`, restoring the locked settings afterward. Sweep steps are whole numbers of 120 Hz flicker periods, so a suggested value never bands; it picks the longest exposure that stays under 0.25% clipped pixels, because more signal means less noise in the dark rods. `EXPOSURE_TIME` and `WB_TEMPERATURE` are placeholders until the LED hood is tuned.
+  - `grid.py`: warps a frame onto the grid and cuts it into cells. `warp_to_grid(frame, corners, spec)` removes the perspective, `cell_patch` returns the middle of one cell (outer 30% trimmed so grid lines and neighbouring rods stay out). Corners are stored in `grid_corners.json`; `python grid.py /dev/video2` picks them by clicking a live preview, which is what a fiducial detector will replace. `GridSpec` carries rows, cols and warped pixels per cell, so 10 × 10 and 30 × 30 are the same code path.
+  - `cell_classifier.py`: labels each cell as a rod color, `mat`, or `unknown` by nearest reference color in Lab. A cell is only labeled when one reference clearly wins: too far from everything, too close to two, or too mixed within the patch all return `unknown`, which is what feeds `unassigned_cells`. `sample_references` measures a reference table from a grid whose layout is known and `save_references`/`load_references` persist it to `cell_references.json`; the table shipped in the module is sampled under room light and is **not** usable as-is (see below).
   - `calibrate.py`: despite its name, this is the live "Make 5" game with preview.
   - `calibrate_hsv.py`: HSV slider tuner (red and light green only).
   - `capture_samples.py`: saves bursts of raw frames to `captures/<label>/`.

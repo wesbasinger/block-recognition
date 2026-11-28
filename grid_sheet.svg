@@ -1,24 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="144.0mm" height="162.0mm" viewBox="0 0 144.0 162.0">
 <rect width="144.0" height="162.0" fill="#ffffff"/>
-<line x1="32.000" y1="22.000" x2="32.000" y2="122.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="42.000" y1="22.000" x2="42.000" y2="122.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="52.000" y1="22.000" x2="52.000" y2="122.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="62.000" y1="22.000" x2="62.000" y2="122.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="72.000" y1="22.000" x2="72.000" y2="122.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="82.000" y1="22.000" x2="82.000" y2="122.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="92.000" y1="22.000" x2="92.000" y2="122.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="102.000" y1="22.000" x2="102.000" y2="122.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="112.000" y1="22.000" x2="112.000" y2="122.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="22.000" y1="32.000" x2="122.000" y2="32.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="22.000" y1="42.000" x2="122.000" y2="42.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="22.000" y1="52.000" x2="122.000" y2="52.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="22.000" y1="62.000" x2="122.000" y2="62.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="22.000" y1="72.000" x2="122.000" y2="72.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="22.000" y1="82.000" x2="122.000" y2="82.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="22.000" y1="92.000" x2="122.000" y2="92.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="22.000" y1="102.000" x2="122.000" y2="102.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<line x1="22.000" y1="112.000" x2="122.000" y2="112.000" stroke="#b4b4b4" stroke-width="0.2"/>
-<rect x="22.000" y="22.000" width="100.000" height="100.000" fill="none" stroke="#646464" stroke-width="0.4"/>
+<rect x="22.000" y="22.000" width="100.000" height="100.000" fill="#808080"/>
+<line x1="32.000" y1="22.000" x2="32.000" y2="122.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="42.000" y1="22.000" x2="42.000" y2="122.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="52.000" y1="22.000" x2="52.000" y2="122.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="62.000" y1="22.000" x2="62.000" y2="122.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="72.000" y1="22.000" x2="72.000" y2="122.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="82.000" y1="22.000" x2="82.000" y2="122.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="92.000" y1="22.000" x2="92.000" y2="122.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="102.000" y1="22.000" x2="102.000" y2="122.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="112.000" y1="22.000" x2="112.000" y2="122.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="22.000" y1="32.000" x2="122.000" y2="32.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="22.000" y1="42.000" x2="122.000" y2="42.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="22.000" y1="52.000" x2="122.000" y2="52.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="22.000" y1="62.000" x2="122.000" y2="62.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="22.000" y1="72.000" x2="122.000" y2="72.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="22.000" y1="82.000" x2="122.000" y2="82.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="22.000" y1="92.000" x2="122.000" y2="92.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="22.000" y1="102.000" x2="122.000" y2="102.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<line x1="22.000" y1="112.000" x2="122.000" y2="112.000" stroke="#5a5a5a" stroke-width="0.2"/>
+<rect x="22.000" y="22.000" width="100.000" height="100.000" fill="none" stroke="#323232" stroke-width="0.4"/>
 <rect x="5.000" y="5.000" width="14.000" height="14.000" fill="#000000"/>
 <rect x="7.333" y="7.333" width="2.333" height="2.333" fill="#ffffff"/>
 <rect x="12.000" y="7.333" width="4.667" height="2.333" fill="#ffffff"/>
@@ -57,6 +58,24 @@
 <line x1="102.000" y1="133.000" x2="102.000" y2="134.800" stroke="#000000" stroke-width="0.4"/>
 <line x1="112.000" y1="133.000" x2="112.000" y2="134.800" stroke="#000000" stroke-width="0.4"/>
 <line x1="122.000" y1="133.000" x2="122.000" y2="136.000" stroke="#000000" stroke-width="0.4"/>
-<text x="22.000" y="142.000" font-family="sans-serif" font-size="3.5" fill="#000000">This bar is exactly 100 mm. Print at 100% and measure it.</text>
-<text x="22.000" y="2.000" font-family="sans-serif" font-size="3.5" fill="#000000">10 x 10 cells at 10 mm. Fence goes against the top and left edges of the box.</text>
+<text x="22.000" y="141.000" font-family="sans-serif" font-size="3.5" fill="#000000">This bar is exactly 100 mm. Print at 100% and measure it.</text>
+<rect x="21.700" y="145.700" width="100.600" height="9.600" fill="#000000"/>
+<rect x="22.000" y="146.000" width="12.500" height="9.000" fill="#ffffff"/>
+<text x="22.800" y="158.600" font-family="sans-serif" font-size="2.8" fill="#000000">0</text>
+<rect x="34.500" y="146.000" width="12.500" height="9.000" fill="#bfbfbf"/>
+<text x="35.300" y="158.600" font-family="sans-serif" font-size="2.8" fill="#000000">25</text>
+<rect x="47.000" y="146.000" width="12.500" height="9.000" fill="#a6a6a6"/>
+<text x="47.800" y="158.600" font-family="sans-serif" font-size="2.8" fill="#000000">35</text>
+<rect x="59.500" y="146.000" width="12.500" height="9.000" fill="#8c8c8c"/>
+<text x="60.300" y="158.600" font-family="sans-serif" font-size="2.8" fill="#000000">45</text>
+<rect x="72.000" y="146.000" width="12.500" height="9.000" fill="#737373"/>
+<text x="72.800" y="158.600" font-family="sans-serif" font-size="2.8" fill="#000000">55</text>
+<rect x="84.500" y="146.000" width="12.500" height="9.000" fill="#595959"/>
+<text x="85.300" y="158.600" font-family="sans-serif" font-size="2.8" fill="#000000">65</text>
+<rect x="97.000" y="146.000" width="12.500" height="9.000" fill="#404040"/>
+<text x="97.800" y="158.600" font-family="sans-serif" font-size="2.8" fill="#000000">75</text>
+<rect x="109.500" y="146.000" width="12.500" height="9.000" fill="#000000"/>
+<text x="110.300" y="158.600" font-family="sans-serif" font-size="2.8" fill="#000000">100</text>
+<text x="22.000" y="144.800" font-family="sans-serif" font-size="2.8" fill="#000000">Tint ladder, % black ink. The mat above is printed at 50%.</text>
+<text x="22.000" y="3.400" font-family="sans-serif" font-size="2.8" fill="#000000">10 x 10 cells at 10 mm. Fence goes against the top and left edges of the box.</text>
 </svg>

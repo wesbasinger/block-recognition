@@ -4,10 +4,13 @@ import cv2
 import numpy as np
 
 from grid_sheet import (
+    LADDER_GRAYS,
+    LADDER_MM,
     MARGIN_MM,
     MARKER_GAP_MM,
     MARKER_IDS,
     MARKER_MM,
+    MAT_GRAY,
     PITCH_MM,
     grid_sheet_svg,
     marker_origins,
@@ -76,6 +79,63 @@ class MarkerDetectionTests(unittest.TestCase):
         self.assertEqual(
             _detect(np.clip(blurred, 0, 255).astype(np.uint8)), sorted(MARKER_IDS)
         )
+
+
+class MatTintTests(unittest.TestCase):
+    """The active area is printed grey so white paper stops setting exposure."""
+
+    def _rendered(self, mat_gray=MAT_GRAY, px_per_mm=8.0):
+        return render_for_check(10, 10, px_per_mm, mat_gray), px_per_mm
+
+    def test_cell_centres_carry_the_requested_tint(self) -> None:
+        image, px_per_mm = self._rendered()
+
+        for row, col in ((0, 0), (4, 6), (9, 9)):
+            x = round((MARGIN_MM + (col + 0.5) * PITCH_MM) * px_per_mm)
+            y = round((MARGIN_MM + (row + 0.5) * PITCH_MM) * px_per_mm)
+            self.assertAlmostEqual(float(image[y, x].mean()),
+                                   MAT_GRAY * 255, delta=2,
+                                   msg=f"cell ({row}, {col}) is not the mat tint")
+
+    def test_the_tint_follows_the_requested_ink(self) -> None:
+        centre = lambda img, p: float(img[round(27 * p), round(27 * p)].mean())
+
+        for ink in (0, 25, 50, 70):
+            image, px_per_mm = self._rendered(1.0 - ink / 100)
+            self.assertAlmostEqual(centre(image, px_per_mm),
+                                   (1.0 - ink / 100) * 255, delta=2,
+                                   msg=f"{ink}% ink did not reach the mat")
+
+    def test_grid_lines_stay_darker_than_the_mat_at_every_tint(self) -> None:
+        # If a line ever came out lighter than the mat it would read as a
+        # bright stripe, and anything downstream looking for dark cell edges
+        # would quietly invert.
+        for ink in (0, 25, 50, 70):
+            image, px_per_mm = self._rendered(1.0 - ink / 100)
+            line_x = round((MARGIN_MM + 3 * PITCH_MM) * px_per_mm)
+            y = round((MARGIN_MM + 3.5 * PITCH_MM) * px_per_mm)
+            line = float(image[y, line_x - 1 : line_x + 2].min())
+            mat = float(image[y, line_x + 12].mean())
+            self.assertLess(line, mat - 8, msg=f"line vanished at {ink}% ink")
+
+    def test_the_tint_keeps_clear_of_the_markers_quiet_zones(self) -> None:
+        image, px_per_mm = self._rendered()
+
+        for _, x, y in marker_origins(10, 10):
+            # A ring just outside the marker has to stay bare paper, or the
+            # contour ArUco looks for loses its light surround.
+            ring = round((MARKER_GAP_MM - 1.0) * px_per_mm)
+            x0 = round(x * px_per_mm) - ring
+            y0 = round(y * px_per_mm) - ring
+            side = round(MARKER_MM * px_per_mm) + 2 * ring
+            crop = image[y0 : y0 + side, x0 : x0 + side].copy()
+            crop[ring:-ring, ring:-ring] = 255  # blank the marker itself
+            self.assertEqual(int(crop.min()), 255,
+                             msg=f"the mat reaches the marker at ({x}, {y})")
+
+    def test_markers_still_read_with_the_mat_printed(self) -> None:
+        image, _ = self._rendered(px_per_mm=8.9)
+        self.assertEqual(_detect(image), sorted(MARKER_IDS))
 
 
 class PrintedPdfTests(unittest.TestCase):
@@ -157,6 +217,47 @@ class PrintedPdfTests(unittest.TestCase):
                 _detect(cv2.cvtColor(small, cv2.COLOR_GRAY2BGR)), sorted(MARKER_IDS),
                 msg=f"markers lost at {across} px across the sheet",
             )
+
+    def test_the_mat_really_is_grey_on_the_printed_page(self) -> None:
+        for row, col in ((0, 0), (4, 6), (9, 9)):
+            x = round((MARGIN_MM + (col + 0.5) * PITCH_MM) * self.px_per_mm)
+            y = round((MARGIN_MM + (row + 0.5) * PITCH_MM) * self.px_per_mm)
+            patch = self.image[y - 8 : y + 8, x - 8 : x + 8]
+            self.assertAlmostEqual(float(patch.mean()), MAT_GRAY * 255, delta=3,
+                                   msg=f"cell ({row}, {col}) on the printed page")
+
+    def test_the_ladder_steps_down_in_order_and_hits_its_ends(self) -> None:
+        # The ladder is only worth photographing if each patch is the value it
+        # is labelled with, so a measurement off the print means something.
+        bar_y = MARGIN_MM + 10 * PITCH_MM + MARGIN_MM * 0.5
+        ladder_y = bar_y + 13.0
+        patch_w = 100.0 / len(LADDER_GRAYS)
+        y = round((ladder_y + LADDER_MM / 2) * self.px_per_mm)
+
+        read = []
+        for index, gray in enumerate(LADDER_GRAYS):
+            x = round((MARGIN_MM + (index + 0.5) * patch_w) * self.px_per_mm)
+            patch = self.image[y - 6 : y + 6, x - 6 : x + 6]
+            read.append(float(patch.mean()))
+            self.assertAlmostEqual(read[-1], gray * 255, delta=3,
+                                   msg=f"ladder patch {index} ({gray})")
+
+        self.assertEqual(read, sorted(read, reverse=True))
+        self.assertGreater(read[0] - read[-1], 200, "the ladder has no range")
+
+    def test_nothing_printed_runs_off_the_top_or_bottom_edge(self) -> None:
+        # The header line once had its ascenders cut off by the page edge, so
+        # check both margins for ink in the outermost millimetre.
+        edge = round(1.0 * self.px_per_mm)
+        self.assertEqual(int(self.image[:edge].min()), 255, "ink off the top")
+        self.assertEqual(int(self.image[-edge:].min()), 255, "ink off the bottom")
+
+    def test_the_ladder_fits_on_the_page_under_its_labels(self) -> None:
+        from grid_sheet import sheet_size
+
+        bar_y = MARGIN_MM + 10 * PITCH_MM + MARGIN_MM * 0.5
+        label_baseline = bar_y + 13.0 + LADDER_MM + 3.6
+        self.assertLess(label_baseline + 1.0, sheet_size(10, 10)[1])
 
     def test_the_marker_borders_have_no_seams_in_them(self) -> None:
         # The specific defect: one pale pixel inside a black border ring.

@@ -5,11 +5,17 @@ no "shrink oversized") gives a 1 cm grid the rods sit on. The sheet carries a
 ruler bar for checking that, because every printer scales something.
 
 Four ArUco markers sit outside the active area, one per corner, each with its
-inner corner a known offset from the grid corner. Nothing reads them yet --
-grid.py still takes corners by click -- but printing them now means the tray
-doesn't have to be rebuilt when corner finding is automated.
+inner corner a known offset from the grid corner. grid.py reads them to find
+the grid without anyone clicking anything.
 
-    python grid_sheet.py --out grid_sheet.svg
+The active area is printed as a grey tint rather than left as paper white.
+White paper is the brightest thing on the board by a wide margin, so it sets
+the exposure, and the dark rods -- black, blue, dark green, the ones already
+hardest to tell apart -- land in the bottom of the sensor's range. Printing the
+mat grey hands that range back. A tint ladder along the bottom says what the
+printer actually laid down, since a request for 50% black ink is not a promise.
+
+    python grid_sheet.py --out grid_sheet.svg --mat-ink 50
 
 Then print at 100%, measure the ruler bar, and only trust the sheet if it
 reads exactly what it says it does.
@@ -30,12 +36,26 @@ MARKER_IDS = (0, 1, 2, 3)  # top-left, top-right, bottom-right, bottom-left
 MARKER_DICT = cv2.aruco.DICT_4X4_50
 MARKER_MODULES = 6  # 4 data modules plus the one-module border ArUco requires
 
-# A grid line only has to guide a hand. Keep it thin and pale so that if the
-# warp drifts a little the line still cannot darken a sampled cell patch.
+# How much black ink the active area carries, as a reflectance: 1.0 is bare
+# paper, 0.0 is solid black. 0.5 buys back roughly a stop and a quarter of
+# exposure headroom over white paper while staying well clear of the black and
+# brown rods. Measure the tint ladder on a real print before trusting it.
+MAT_GRAY = 0.5
+
+# A grid line only has to guide a hand. Keep it thin, and keep it a fixed
+# fraction of the mat so that whatever tint is printed the line stays the same
+# small step darker -- too small to shift a sampled cell patch if the warp
+# drifts, and never so light that it inverts and reads as a bright line.
 LINE_MM = 0.2
-LINE_GRAY = 0.706  # pale enough that a line cannot darken a cell patch
-EDGE_GRAY = 0.392
+LINE_GRAY = 0.706  # of the mat: pale enough that a line cannot darken a patch
+EDGE_GRAY = 0.392  # of the mat
 MM_TO_PT = 72.0 / 25.4  # PDF measures in points
+
+# The step wedge printed below the ruler, as reflectances. Bare paper and solid
+# black are both in it on purpose: they bracket what this printer and paper can
+# actually do, which is what any later illumination correction measures against.
+LADDER_GRAYS = (1.0, 0.75, 0.65, 0.55, 0.45, 0.35, 0.25, 0.0)
+LADDER_MM = 9.0
 
 
 def _marker_modules(marker_id: int) -> np.ndarray:
@@ -90,7 +110,7 @@ def sheet_size(rows: int, cols: int) -> tuple[float, float]:
     return (cols * PITCH_MM + 2 * MARGIN_MM, rows * PITCH_MM + 2 * MARGIN_MM + 18.0)
 
 
-def _shapes(rows: int, cols: int) -> list[tuple]:
+def _shapes(rows: int, cols: int, mat_gray: float = MAT_GRAY) -> list[tuple]:
     """The sheet as drawing primitives in mm, y measured down from the top-left.
 
     SVG and PDF both render from this, so the file that gets printed and the
@@ -100,14 +120,22 @@ def _shapes(rows: int, cols: int) -> list[tuple]:
     left, top = MARGIN_MM, MARGIN_MM
     shapes: list[tuple] = []
 
-    # Interior grid lines first, so the heavier border draws over their ends.
+    # The mat, under everything else. It stops at the active area: the markers
+    # need their quiet zone left as bare paper, and the ruler and the ladder
+    # have to stay readable.
+    shapes.append(("fill", left, top, width, height, mat_gray))
+
+    # Interior grid lines next, so the heavier border draws over their ends.
     for col in range(1, cols):
         x = left + col * PITCH_MM
-        shapes.append(("line", x, top, x, top + height, LINE_MM, LINE_GRAY))
+        shapes.append(("line", x, top, x, top + height, LINE_MM,
+                       LINE_GRAY * mat_gray))
     for row in range(1, rows):
         y = top + row * PITCH_MM
-        shapes.append(("line", left, y, left + width, y, LINE_MM, LINE_GRAY))
-    shapes.append(("stroke_rect", left, top, width, height, LINE_MM * 2, EDGE_GRAY))
+        shapes.append(("line", left, y, left + width, y, LINE_MM,
+                       LINE_GRAY * mat_gray))
+    shapes.append(("stroke_rect", left, top, width, height, LINE_MM * 2,
+                   EDGE_GRAY * mat_gray))
 
     for marker_id, origin_x, origin_y in marker_origins(rows, cols):
         shapes.extend(_marker_shapes(marker_id, origin_x, origin_y))
@@ -120,9 +148,28 @@ def _shapes(rows: int, cols: int) -> list[tuple]:
         x = left + step_index * 10
         tick = 3.0 if step_index % 5 == 0 else 1.8
         shapes.append(("line", x, bar_y, x, bar_y + tick, 0.4, 0.0))
-    shapes.append(("text", left, bar_y + 9, 3.5, 0.0,
+    shapes.append(("text", left, bar_y + 8, 3.5, 0.0,
                    "This bar is exactly 100 mm. Print at 100% and measure it."))
-    shapes.append(("text", left, top - MARKER_GAP_MM - MARKER_MM - 3, 3.5, 0.0,
+
+    # The tint ladder, on a black backing so every patch is fenced off from its
+    # neighbour and from the page. Photograph it with the board: it says what
+    # the print really is, and it is the reference a flat-field correction or a
+    # check for a drifting lamp measures against.
+    ladder_y = bar_y + 13.0
+    patch_w = 100.0 / len(LADDER_GRAYS)
+    shapes.append(("fill", left - 0.3, ladder_y - 0.3, 100.6, LADDER_MM + 0.6, 0.0))
+    for index, gray in enumerate(LADDER_GRAYS):
+        shapes.append(("fill", left + index * patch_w, ladder_y, patch_w,
+                       LADDER_MM, gray))
+        shapes.append(("text", left + index * patch_w + 0.8,
+                       ladder_y + LADDER_MM + 3.6, 2.8, 0.0,
+                       f"{round((1.0 - gray) * 100)}"))
+    shapes.append(("text", left, ladder_y - 1.2, 2.8, 0.0,
+                   f"Tint ladder, % black ink. The mat above is printed at "
+                   f"{round((1.0 - mat_gray) * 100)}%."))
+    # Above the markers there is 5 mm of page, so this line has to be small
+    # enough to sit inside it. At 3.5 mm its ascenders ran off the top edge.
+    shapes.append(("text", left, 3.4, 2.8, 0.0,
                    f"{rows} x {cols} cells at {PITCH_MM:g} mm. "
                    f"Fence goes against the top and left edges of the box."))
     return shapes
@@ -133,7 +180,8 @@ def _hex(gray: float) -> str:
     return f"#{value:02x}{value:02x}{value:02x}"
 
 
-def grid_sheet_svg(rows: int = 10, cols: int = 10) -> str:
+def grid_sheet_svg(rows: int = 10, cols: int = 10,
+                   mat_gray: float = MAT_GRAY) -> str:
     """The whole sheet as SVG, sized in millimetres."""
     sheet_w, sheet_h = sheet_size(rows, cols)
     parts = [
@@ -141,7 +189,7 @@ def grid_sheet_svg(rows: int = 10, cols: int = 10) -> str:
         f'height="{sheet_h}mm" viewBox="0 0 {sheet_w} {sheet_h}">',
         f'<rect width="{sheet_w}" height="{sheet_h}" fill="#ffffff"/>',
     ]
-    for shape in _shapes(rows, cols):
+    for shape in _shapes(rows, cols, mat_gray):
         kind = shape[0]
         if kind == "fill":
             _, x, y, w, h, gray = shape
@@ -165,7 +213,8 @@ def grid_sheet_svg(rows: int = 10, cols: int = 10) -> str:
     return "\n".join(parts)
 
 
-def grid_sheet_pdf(rows: int = 10, cols: int = 10) -> bytes:
+def grid_sheet_pdf(rows: int = 10, cols: int = 10,
+                   mat_gray: float = MAT_GRAY) -> bytes:
     """The same sheet as PDF.
 
     PDF carries its page size in points, so printing it without scaling needs
@@ -178,7 +227,7 @@ def grid_sheet_pdf(rows: int = 10, cols: int = 10) -> bytes:
         return x * MM_TO_PT, (sheet_h - y) * MM_TO_PT  # PDF counts y upward
 
     ops: list[str] = []
-    for shape in _shapes(rows, cols):
+    for shape in _shapes(rows, cols, mat_gray):
         kind = shape[0]
         if kind == "fill":
             _, x, y, w, h, gray = shape
@@ -230,7 +279,8 @@ def grid_sheet_pdf(rows: int = 10, cols: int = 10) -> bytes:
     return bytes(out)
 
 
-def render_for_check(rows: int, cols: int, px_per_mm: float) -> np.ndarray:
+def render_for_check(rows: int, cols: int, px_per_mm: float,
+                     mat_gray: float = MAT_GRAY) -> np.ndarray:
     """Raster the sheet's own shapes, to check it at a given camera resolution.
 
     Renders from _shapes like the real outputs do, so a geometry change cannot
@@ -246,7 +296,7 @@ def render_for_check(rows: int, cols: int, px_per_mm: float) -> np.ndarray:
     def pixel(x: float, y: float) -> tuple[int, int]:
         return round(x * px_per_mm), round(y * px_per_mm)
 
-    for shape in _shapes(rows, cols):
+    for shape in _shapes(rows, cols, mat_gray):
         if shape[0] == "fill":
             _, x, y, w, h, gray = shape
             x0, y0 = pixel(x, y)
@@ -263,20 +313,28 @@ def render_for_check(rows: int, cols: int, px_per_mm: float) -> np.ndarray:
     return image
 
 
-def _write(stem: str, rows: int, cols: int) -> int:
+def _write(stem: str, rows: int, cols: int, mat_gray: float = MAT_GRAY) -> int:
     from pathlib import Path
 
-    Path(f"{stem}.svg").write_text(grid_sheet_svg(rows, cols))
-    Path(f"{stem}.pdf").write_bytes(grid_sheet_pdf(rows, cols))
+    Path(f"{stem}.svg").write_text(grid_sheet_svg(rows, cols, mat_gray))
+    Path(f"{stem}.pdf").write_bytes(grid_sheet_pdf(rows, cols, mat_gray))
     sheet_w, sheet_h = sheet_size(rows, cols)
     print(f"wrote      {stem}.pdf  (print this one)")
     print(f"           {stem}.svg  (for editing or a cutter)")
     print(f"sheet      {sheet_w:.0f} x {sheet_h:.0f} mm, fits A4 and US Letter")
     print(f"active     {cols * PITCH_MM:.0f} x {rows * PITCH_MM:.0f} mm, "
           f"{rows} x {cols} cells at {PITCH_MM:g} mm")
+    print(f"mat        {round((1.0 - mat_gray) * 100)}% black ink")
     print()
-    print(f"  lp -o media=Letter -o fit-to-page=false {stem}.pdf")
-    print("then measure the ruler bar before building anything on the print")
+    print(f"  lp -o media=Letter -o fit-to-page=false -o ColorModel=Gray "
+          f"{stem}.pdf")
+    print()
+    print("Print it in greyscale, not colour: a grey mixed from cyan, magenta")
+    print("and yellow carries a colour cast, and the cast lands in the same")
+    print("a*b* space the rods are told apart in. Then, before building")
+    print("anything on the print: measure the ruler bar, and check the mat for")
+    print("sheen -- heavy toner is glossy, and a reflection of the lamp in the")
+    print("mat is worse than the white paper was.")
     return 0
 
 
@@ -288,6 +346,13 @@ if __name__ == "__main__":
                         help="filename stem; .pdf and .svg are both written")
     parser.add_argument("--rows", type=int, default=10)
     parser.add_argument("--cols", type=int, default=10)
+    parser.add_argument("--mat-ink", type=float,
+                        default=round((1.0 - MAT_GRAY) * 100),
+                        help="percent black ink under the grid, 0 for bare "
+                             "paper; read the printed tint ladder to choose")
     args = parser.parse_args()
+    if not 0 <= args.mat_ink <= 90:
+        parser.error("--mat-ink must be between 0 and 90; past that the grid "
+                     "lines and the dark rods stop being distinguishable")
     raise SystemExit(_write(args.out.removesuffix(".svg").removesuffix(".pdf"),
-                            args.rows, args.cols))
+                            args.rows, args.cols, 1.0 - args.mat_ink / 100))

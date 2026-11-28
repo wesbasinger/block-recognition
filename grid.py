@@ -116,14 +116,17 @@ def cell_patch(
     return warped[top : top + side, left : left + side]
 
 
-def corners_from_markers(frame: np.ndarray, spec: GridSpec = DEFAULT_SPEC):
-    """Find the grid corners from the sheet's ArUco markers, or None.
+def sheet_homography(frame: np.ndarray, spec: GridSpec = DEFAULT_SPEC):
+    """The transform from sheet millimetres to image pixels, or None.
 
     Every detected marker corner is a point whose position on the sheet is
-    known in millimetres, so two markers already over-determine the homography
-    from sheet to image, and the grid corners are then just four more points
-    put through it. Using the corners rather than the marker centres means a
-    marker's own orientation carries information too.
+    known in millimetres, so two markers already over-determine the mapping.
+    Using the corners rather than the marker centres means a marker's own
+    orientation carries information too.
+
+    Anything printed on the sheet can be found with this, not only the grid:
+    the ruler bar and the tint ladder are at known millimetre positions too,
+    which is how a capture gets measured against what was printed.
     """
     import grid_sheet
 
@@ -160,6 +163,14 @@ def corners_from_markers(frame: np.ndarray, spec: GridSpec = DEFAULT_SPEC):
         np.array(sheet_points, dtype=np.float32),
         np.array(image_points, dtype=np.float32),
     )
+    return transform
+
+
+def corners_from_markers(frame: np.ndarray, spec: GridSpec = DEFAULT_SPEC):
+    """Find the grid corners from the sheet's ArUco markers, or None."""
+    import grid_sheet
+
+    transform = sheet_homography(frame, spec)
     if transform is None:
         return None
 

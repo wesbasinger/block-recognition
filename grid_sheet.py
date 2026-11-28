@@ -105,6 +105,24 @@ def _marker_shapes(marker_id: int, origin_x: float, origin_y: float) -> list[tup
     return shapes
 
 
+def ruler_y(rows: int) -> float:
+    """The ruler bar's baseline, in mm down from the sheet's top-left."""
+    return MARGIN_MM + rows * PITCH_MM + MARGIN_MM * 0.5
+
+
+def ladder_patches(rows: int, cols: int) -> list[tuple[float, float, float, float, float]]:
+    """Each tint patch as (gray, x, y, width, height) in mm.
+
+    The sheet draws from this and a camera measuring the print finds the
+    patches with it, so a measurement can never be taken from the wrong place
+    because the layout moved.
+    """
+    top = ruler_y(rows) + 13.0
+    width = 100.0 / len(LADDER_GRAYS)
+    return [(gray, MARGIN_MM + index * width, top, width, LADDER_MM)
+            for index, gray in enumerate(LADDER_GRAYS)]
+
+
 def sheet_size(rows: int, cols: int) -> tuple[float, float]:
     """The whole sheet in mm, including the margin and the ruler strip."""
     return (cols * PITCH_MM + 2 * MARGIN_MM, rows * PITCH_MM + 2 * MARGIN_MM + 18.0)
@@ -120,10 +138,23 @@ def _shapes(rows: int, cols: int, mat_gray: float = MAT_GRAY) -> list[tuple]:
     left, top = MARGIN_MM, MARGIN_MM
     shapes: list[tuple] = []
 
-    # The mat, under everything else. It stops at the active area: the markers
-    # need their quiet zone left as bare paper, and the ruler and the ladder
-    # have to stay readable.
-    shapes.append(("fill", left, top, width, height, mat_gray))
+    # The tint covers the whole page, not just the active area. Bare paper
+    # margins are the brightest thing in frame once the mat is grey, and they
+    # blow out at the exposure the mat wants: measured 47% of the margins
+    # clipped at exposure 750 and 78% at 1000, while the active area stayed
+    # under 1%. A blown area next to the subject scatters light inside the
+    # lens, and the paper-to-black contrast on the ladder fell from 30:1 to
+    # 21:1 between those two exposures. The dark rods pay for that.
+    sheet_w, sheet_h = sheet_size(rows, cols)
+    shapes.append(("fill", 0.0, 0.0, sheet_w, sheet_h, mat_gray))
+
+    # Each marker keeps a ring of bare paper. ArUco wants a light surround for
+    # the contour it looks for, and the rings are 3% of the page, far too
+    # little to put the glare back.
+    for _, marker_x, marker_y in marker_origins(rows, cols):
+        pad = MARKER_GAP_MM
+        shapes.append(("fill", marker_x - pad, marker_y - pad,
+                       MARKER_MM + 2 * pad, MARKER_MM + 2 * pad, 1.0))
 
     # Interior grid lines next, so the heavier border draws over their ends.
     for col in range(1, cols):
@@ -142,7 +173,7 @@ def _shapes(rows: int, cols: int, mat_gray: float = MAT_GRAY) -> list[tuple]:
 
     # The ruler: if this does not measure 100 mm, the print is scaled and every
     # other dimension on the sheet is wrong too.
-    bar_y = top + height + MARGIN_MM * 0.5
+    bar_y = ruler_y(rows)
     shapes.append(("line", left, bar_y, left + 100, bar_y, 0.4, 0.0))
     for step_index in range(11):
         x = left + step_index * 10
@@ -155,14 +186,12 @@ def _shapes(rows: int, cols: int, mat_gray: float = MAT_GRAY) -> list[tuple]:
     # neighbour and from the page. Photograph it with the board: it says what
     # the print really is, and it is the reference a flat-field correction or a
     # check for a drifting lamp measures against.
-    ladder_y = bar_y + 13.0
-    patch_w = 100.0 / len(LADDER_GRAYS)
+    patches = ladder_patches(rows, cols)
+    ladder_y = patches[0][2]
     shapes.append(("fill", left - 0.3, ladder_y - 0.3, 100.6, LADDER_MM + 0.6, 0.0))
-    for index, gray in enumerate(LADDER_GRAYS):
-        shapes.append(("fill", left + index * patch_w, ladder_y, patch_w,
-                       LADDER_MM, gray))
-        shapes.append(("text", left + index * patch_w + 0.8,
-                       ladder_y + LADDER_MM + 3.6, 2.8, 0.0,
+    for gray, x, y, w, h in patches:
+        shapes.append(("fill", x, y, w, h, gray))
+        shapes.append(("text", x + 0.8, y + h + 3.6, 2.8, 0.0,
                        f"{round((1.0 - gray) * 100)}"))
     shapes.append(("text", left, ladder_y - 1.2, 2.8, 0.0,
                    f"Tint ladder, % black ink. The mat above is printed at "

@@ -133,6 +133,20 @@ class MatTintTests(unittest.TestCase):
             self.assertEqual(int(crop.min()), 255,
                              msg=f"the mat reaches the marker at ({x}, {y})")
 
+    def test_the_margins_carry_the_tint_too(self) -> None:
+        # Bare paper beside the active area blows out at the exposure the mat
+        # wants, and the glare off it costs contrast where the dark rods are.
+        image, px_per_mm = self._rendered()
+        active = (round(MARGIN_MM * px_per_mm),
+                  round((MARGIN_MM + 10 * PITCH_MM) * px_per_mm))
+
+        for x_mm, y_mm in ((72.0, 10.0), (72.0, 128.0), (8.0, 72.0), (136.0, 72.0)):
+            x, y = round(x_mm * px_per_mm), round(y_mm * px_per_mm)
+            self.assertFalse(active[0] <= x < active[1] and active[0] <= y < active[1],
+                             "that sample is inside the active area, not the margin")
+            self.assertAlmostEqual(float(image[y, x].mean()), MAT_GRAY * 255, delta=2,
+                                   msg=f"margin at ({x_mm}, {y_mm}) is bare paper")
+
     def test_markers_still_read_with_the_mat_printed(self) -> None:
         image, _ = self._rendered(px_per_mm=8.9)
         self.assertEqual(_detect(image), sorted(MARKER_IDS))
@@ -245,12 +259,14 @@ class PrintedPdfTests(unittest.TestCase):
         self.assertEqual(read, sorted(read, reverse=True))
         self.assertGreater(read[0] - read[-1], 200, "the ladder has no range")
 
-    def test_nothing_printed_runs_off_the_top_or_bottom_edge(self) -> None:
-        # The header line once had its ascenders cut off by the page edge, so
-        # check both margins for ink in the outermost millimetre.
+    def test_no_text_or_line_runs_off_the_top_or_bottom_edge(self) -> None:
+        # The header line once had its ascenders cut off by the page edge. The
+        # tint now runs to the edge on purpose, so the check is that nothing
+        # DARKER than the tint -- a glyph, a rule, a marker -- reaches it.
         edge = round(1.0 * self.px_per_mm)
-        self.assertEqual(int(self.image[:edge].min()), 255, "ink off the top")
-        self.assertEqual(int(self.image[-edge:].min()), 255, "ink off the bottom")
+        floor = MAT_GRAY * 255 - 4
+        self.assertGreater(int(self.image[:edge].min()), floor, "a mark off the top")
+        self.assertGreater(int(self.image[-edge:].min()), floor, "a mark off the bottom")
 
     def test_the_ladder_fits_on_the_page_under_its_labels(self) -> None:
         from grid_sheet import sheet_size

@@ -1,0 +1,176 @@
+# Centimeter Block Sensing
+
+A low-cost board that automatically detects which centimeter math blocks (Cuisenaire rods and base-10 blocks) are on it, and where.
+
+## Background
+
+For a few years I have been working on a sensor that detects the placement and arrangement of the centimeter blocks used in math instruction: Cuisenaire rods and base-10 blocks. These blocks are already in nearly every classroom and homeschool, so the system must work with off-the-shelf sets and 3D-printed copies, without modifying them.
+
+I have tried three kinds of mechanism: camera recognition, physical switches, and light-detecting sensors. Results are in the Decisions log below.
+
+I have a manufacturing background, so I can judge whether a proposed design is feasible at production scale. I'm open to any approach that meets the requirements.
+
+## Goal and output
+
+The system reports a **block list**: every block on the board, with its type, grid position and orientation. Example:
+
+```json
+{
+  "timestamp": "2026-11-28T09:30:00",
+  "grid": {"rows": 10, "cols": 10},
+  "blocks": [
+    {"type": "cuisenaire", "value": 3, "color": "light_green", "row": 2, "col": 0, "orientation": "H"},
+    {"type": "cuisenaire", "value": 10, "color": "orange", "row": 5, "col": 0, "orientation": "H"},
+    {"type": "base10", "kind": "unit", "row": 8, "col": 4}
+  ],
+  "unassigned_cells": []
+}
+```
+
+- `row`/`col` is the cell the block starts in (top-left), counted from 0. `orientation` is `H` or `V`.
+- `unassigned_cells` lists covered cells the system couldn't explain. The system reports what it doesn't know rather than guessing.
+- **Delivery to the PC (MVP):** the vision program publishes each new block list as one JSON line, either on stdout or over a localhost WebSocket, so any PC program (game, display, logger) can consume it without importing the vision code. Later, the same JSON goes over Wi-Fi or Bluetooth from a standalone unit.
+- A plain occupancy map (which cells are covered) is an intermediate debug output, not the product. Occupancy alone can't tell a 2-rod + 3-rod from a 5-rod, or ten units from a ten-rod. Those differences are what the blocks are meant to teach.
+
+## Requirements
+
+| | MVP prototype | Production unit |
+|---|---|---|
+| Grid | 10 × 10 cells (1 cm pitch, 10 × 10 cm active area). Second prototype: 30 × 30 cells. | Up to about 63 × 63 cells (≈ 25 in × 25 in, about 4,000 cells). Nothing in the MVP design may rule out scaling to this size. |
+| Placement | Grid-aligned (blocks sit on the 1 cm grid, guided by a fence and printed grid) | Same |
+| Blocks | Cuisenaire rods, single layer | Cuisenaire rods + base-10 units, rods, flats; single layer only. Volume isn't considered: a 1000-cube can read as a flat. |
+| Stacking | Not detected | Not detected |
+| Block compatibility | Off-the-shelf and 3D-printed blocks, unmodified | Same |
+| Spend | Under $100 total for preproduction | Retail price under $250 per unit (BOM target roughly a quarter to a third of that, TBD) |
+| Output | Block list as JSON to a program on a PC | Standalone unit, with wireless integration to an app |
+
+### MVP success criteria (proposed)
+
+- On a test set of at least 50 hand-built layouts, ≥ 98% of layouts produce a block list that is exactly right.
+- Block list updates within 1 second after hands leave the board.
+- Works under normal classroom/kitchen lighting without manual adjustment.
+- Every Cuisenaire color is identified correctly on Wes's current set of rods. Other brands, wood vs plastic, faded sets and 3D-printed rods are deferred (see Decisions log).
+
+## Camera prototype so far (Sept–Oct 2026)
+
+Code: `block-recognition/` (git repo). Built as a "Make 5" tangible math game.
+
+**Setup.** Top-down USB document camera on a Linux Mint PC (`/dev/video2`, V4L2, 1280 × 960). Light gray/parchment mat, no grid. Room lighting, with auto exposure and auto white balance turned on every time the camera opens (`camera.py`).
+
+**How it works** (`rod_vision.py`):
+- One HSV threshold range per color, for all ten colors, hand-tuned for this camera, mat and lighting.
+- Rods can lie at any angle. Each colored blob is accepted if its width, rectangularity and length-to-width ratio look like a rod of that color.
+- Rods of the same color touching each other are split using the expected length for that color, plus a "line opening" step for L, T and V shapes.
+- Black gets two extra passes (dark-neutral mask and "darker than the local background"), because black rods are glossy and low-saturation.
+- Output is pixel bounding boxes and angles, not grid cells.
+
+**Test status.** 31 unit tests pass: synthetic rods drawn with colors sampled from real frames, plus 16 hand-picked real fixture frames.
+
+**Check against real captures (Nov 2026).** The 85 frames in `captures/` are labeled only by folder, not by an exact expected block list, so no true accuracy figure exists yet. Spot checks:
+- **Black rods:** every frame in `captures/black/` shows three black rods on a clean mat. The detector got exactly 3 in only **6 of 20** frames, and found zero in one. The three black fixture frames pass, so the fixtures are not representative of real conditions.
+- **Hands:** frames with a hand in view produce false rods (skin read as brown, yellow or red; knuckle shadows read as black).
+- **Shadows:** the camera head casts the same large shadow in every frame, and each rod casts a side shadow.
+- **Easier colors:** bright colors on a clear mat (orange, blue, purple) were mostly right.
+
+### Lessons for the next version
+
+1. **Lighting is the root problem.** Auto exposure/white balance plus room light means fixed HSV ranges drift. Lock the camera and control the light before retuning anything.
+2. **Black and dark green are the hard colors.** They're dark, glossy and low-saturation, and from above you also see their shaded side faces. Test them first in any new rig.
+3. **Free-angle placement causes most of the code complexity.** Splitting touching rods at any angle needed the most heuristics and still fails. If blocks sit on a 1 cm grid (fence plus printed grid), the image can be warped to the grid and each cell classified as empty or one of ten colors. Rods then become runs of same-colored cells. That's simpler and matches the block-list output.
+4. **Accuracy must be measured on labeled data that wasn't used for tuning.** Each capture needs a ground-truth file with the expected block list, and tuning and testing need separate sets.
+5. **Ignore frames with hands.** Only report after the image has been still for a moment, and treat skin-colored or moving regions as "not ready," not as blocks.
+
+## Chosen approach: camera
+
+Camera recognition is the primary path. Reasons:
+
+1. **Cost scales well.** A camera costs about the same whether it sees 100 cells or 4,000. Per-cell sensors scale with cell count: a full 25 in board would need about 4,000 sensors plus scanning electronics, which is very hard to fit in a $250 retail price.
+2. **It can identify blocks, not just occupancy.** A camera sees color, shape and seams. For Cuisenaire rods, color plus run length identifies every rod, because each color has exactly one length.
+3. **The first prototype proved the idea.** Bright colors were mostly right even with uncontrolled lighting. Its failures (black rods, shadows, hands, touching rods at angles) are lighting and placement problems, not limits of the camera approach.
+
+### Fixing the first attempt's failures
+
+- **Control the light.** Enclose the imaging path so room light and hand shadows don't reach it. Use diffuse, high-CRI white LEDs.
+- **Lock the camera.** Turn off auto exposure and auto white balance; set them once at calibration.
+- **Calibrate color.** Use a reference card or a known calibration layout at startup. Classify color in Lab or HSV space, not raw RGB.
+- **Use the grid.** Blocks sit on a printed 1 cm grid against a corner fence. Find the grid corners (printed fiducial marks), warp the image to a top-down grid, and classify each cell.
+- **Wait for stillness.** Only report after the image has been stable for a short time, so hands moving don't cause false readings.
+
+### Open choice: view from below or above
+
+Phase 0 tests both on the bench before committing:
+
+- **From below** (camera under a clear or lightly frosted acrylic top, inside a closed lit box). Lighting is fully controlled, hands never block the view, and every block is at the same focal distance. It only sees block footprints. Since stacking and volume are out of scope, that's not a drawback. At full size, one camera under a 25 in board would need a box roughly 45 cm (18 in) deep with a typical lens, so a full-size version would use several cameras tiled together (e.g. 2 × 2 or 3 × 3) or a very wide lens with distortion correction.
+- **From above** (camera on an arm over the board, with a hood or controlled lighting). It can see the scored lines on base-10 rods and flats. One camera on an arm about 45–50 cm high can cover the full 25 in board, like a large document camera. It's more exposed to room light and to hands blocking the view.
+
+At full size, a 1080p camera covering 63 cm gives roughly 17–30 pixels per 1 cm cell, which is enough resolution for color and seams. A higher-resolution sensor gives more margin for seam detection on base-10 blocks.
+
+## Phases
+
+0. **Bench rig and baseline.**
+   - Build a 10 × 10 cm grid tray with a corner fence.
+   - Build a cheap lighting enclosure (LED strip, diffuser, printed or cardboard hood/box) and lock exposure and white balance. Set `EXPOSURE_TIME` from `python camera.py /dev/video2 --sweep` under the LEDs, and `WB_TEMPERATURE` from the same run's per-channel means (B, G and R should land close together on the bare mat).
+   - Capture a labeled dataset, with a ground-truth block-list file per image, from above and, if practical, from below. Black and dark green rods should be well represented.
+   - Run the current `rod_vision.py` on it to get a baseline accuracy number.
+   - Decide which view to use.
+1. **MVP.**
+   - Grid-cell classifier: warp the image to the grid, classify each cell, group cells into rods. Compare it to the baseline.
+   - 10 × 10 grid, Cuisenaire rods, single layer, block-list JSON output.
+   - The existing Make 5 game reads the block-list JSON and plays correctly.
+   - Must meet the success criteria above.
+2. **30 × 30 prototype.** Same approach scaled to 30 × 30 cm. Proves the lighting stays even and the resolution holds over a larger area, and shows whether one camera is enough for the chosen view.
+3. **Base-10 blocks.** Units, rods and flats, single layer. Key question: can the system tell ten units in a row from a ten-rod (seam detection)?
+4. **Standalone, full size and cost-down.**
+   - Embedded compute (e.g. Raspberry Pi) and wireless output to an app.
+   - Grid up to about 63 × 63 (tiled cameras if needed).
+   - Enclosure design for manufacturing; BOM costed against the $250 retail target.
+   - Per-brand color calibration (wood vs plastic, faded sets, 3D-printed rods).
+
+## Decisions log
+
+| Option | Status | Why |
+|---|---|---|
+| Camera recognition | **Chosen** | Cost stays roughly flat as the grid grows; sees color, shape and seams. The first prototype worked for bright colors despite uncontrolled lighting. Its failures (black rods, shadows, hands) are lighting and placement problems, not limits of the camera approach. |
+| Grid-aligned placement (tray with fence and 1 cm grid) | **Chosen** | Acceptable for the lessons the board should support. Turns detection into per-cell classification and matches the block-list output. Free-angle placement drove most of the first prototype's complexity and errors. |
+| Detecting stacked blocks or volume | Out of scope | Not needed. Single layer only; a 1000-cube is not told apart from a flat. This also removes the main drawback of the view from below. |
+| First consumer of the block list | Existing Make 5 game | Already built (`calibrate.py`). It will read the block-list JSON instead of calling `detect_rods` directly, which also proves the output format works for a separate program. |
+| Per-brand color calibration | Deferred to Phase 4 | Brand and condition differences (wood vs plastic, faded sets) can be handled in software later. MVP is tuned to Wes's current set. |
+| Per-color HSV thresholds hand-tuned to one setup | Replace | Drifts with lighting and camera auto settings. Next version: locked camera, controlled light, color calibration at startup, classification against calibrated reference colors. |
+| Physical switches | Ruled out | Wear out over time; no switch found that fits a 10 mm pitch; reports occupancy only. |
+| LDR grid (diode matrix) | Ruled out | Depends on room light, slow, large part-to-part variation, occupancy only. Boards were fabbed but never populated. Ignore `ldr_grid_interface/`. |
+| Per-cell reflective IR (emitter + detector) | Deprioritized | Worked, but modules were bulky. Bare SMD parts would fit 10 mm pitch, but it's occupancy only, and cost scales with cell count. Fallback only. |
+| Per-cell RGB color sensing | Deprioritized | Could identify Cuisenaire colors, but cost and wiring scale with cell count (about 4,000 cells at full size). |
+| Modifying blocks (RFID, magnets, markers) | Ruled out | Must work with unmodified off-the-shelf blocks. |
+
+## Tools and defaults
+
+- **Vision:** Python + OpenCV on a PC for Phases 0–1 (current code runs on Linux Mint via V4L2); embedded compute (Raspberry Pi class) considered in Phase 3.
+- **Microcontrollers on hand:** several ESP32 modules, Raspberry Pi Picos, Arduinos. CircuitPython preferred for microcontroller code.
+- **PCBs:** KiCad 10, fabbed at JLCPCB, parts sourced from LCSC first.
+- **Printed parts:** CadQuery for 3D-printable fixtures and enclosures.
+
+## File map
+
+- `Claude.md`: this spec.
+- `block-recognition/`: first camera prototype (git repo; see "Camera prototype so far"). Starting point for Phase 0.
+  - `rod_vision.py`: detector. `detect_rods(frame)` returns color, value, pixel bounding box and angle.
+  - `camera.py`: opens the camera (V4L2, 1280 × 960; YUYV 5 fps for captures, MJPG 30 fps for preview) with exposure, white balance, gain and all other image controls locked via `v4l2-ctl`, then reads them back and warns on mismatch. `python camera.py /dev/video2` checks the camera; `--sweep` steps the exposure under the current light and suggests a value for `EXPOSURE_TIME`, restoring the locked settings afterward. Sweep steps are whole numbers of 120 Hz flicker periods, so a suggested value never bands; it picks the longest exposure that stays under 0.25% clipped pixels, because more signal means less noise in the dark rods. `EXPOSURE_TIME` and `WB_TEMPERATURE` are placeholders until the LED hood is tuned.
+  - `calibrate.py`: despite its name, this is the live "Make 5" game with preview.
+  - `calibrate_hsv.py`: HSV slider tuner (red and light green only).
+  - `capture_samples.py`: saves bursts of raw frames to `captures/<label>/`.
+  - `captures/`: 85 raw frames by color folder (git-ignored, no ground-truth labels). The first 6 frames in `captures/purple/` actually show orange rods.
+  - `tests/`: 31 unit tests; real-frame fixtures in `tests/fixtures/`. Run from `tests/` with `PYTHONPATH=..`.
+  - `tui_math_game_ai_prompt_specification.md`: original prompt for the game (assumed a dark mat; the build used a light one).
+  - Lost sources: `game_flow.py`, `test_game_flow.py` and `test_brown_black_battery.py` exist only as compiled `.pyc` files and the source location is unknown. Treat them as lost; the working game loop is in `calibrate.py`.
+- `ldr_grid_interface/`: abandoned LDR concept (empty placeholder files). Ignore.
+
+## Working rules for agents
+
+- Check with Wes before buying anything. Keep a running preproduction spend total in this file, against the $100 limit.
+- Update the Decisions log whenever an approach is chosen, dropped or reopened, with the reason.
+- Measure accuracy against a labeled test set of images, and report the number. Don't call something "working" based on a few tries.
+- When uncertain, the system should report `unassigned_cells` rather than guess.
+
+## Open questions
+
+- Which view, from above or below? Decided in Phase 0 by bench test.

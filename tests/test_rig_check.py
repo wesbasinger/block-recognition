@@ -215,6 +215,137 @@ class CastAndLightingTests(unittest.TestCase):
         self.assertGreater(float(grid[0].mean() - grid[-1].mean()), 10.0)
 
 
+class MonotonicityTests(unittest.TestCase):
+    """More ink cannot print lighter, so an inversion is about the light.
+
+    This is the check that caught the camera's own shadow lying across the
+    tint ladder: 45% ink read lighter than 55%, while every individual number
+    looked entirely plausible.
+    """
+
+    def _reading(self, ink, lightness):
+        return Reading(ink=ink, gray=1 - ink / 100,
+                       lab=(lightness * 255 / 100, 128.0, 128.0))
+
+    def test_a_well_lit_ladder_has_no_inversions(self) -> None:
+        from rig_check import ladder_inversions
+
+        readings = [self._reading(ink, light) for ink, light
+                    in ((0, 90.0), (25, 78.0), (50, 60.0), (100, 14.0))]
+        self.assertEqual(ladder_inversions(readings), [])
+
+    def test_an_inversion_is_reported_as_the_pair(self) -> None:
+        from rig_check import ladder_inversions
+
+        readings = [self._reading(ink, light) for ink, light
+                    in ((0, 90.0), (45, 52.2), (55, 54.1), (100, 14.0))]
+        self.assertEqual(ladder_inversions(readings), [(45, 55)])
+
+    def test_unusable_patches_are_skipped_not_treated_as_zero(self) -> None:
+        from rig_check import ladder_inversions
+
+        readings = [self._reading(0, 90.0),
+                    Reading(ink=25, gray=0.75, lab=None),
+                    self._reading(50, 60.0)]
+        self.assertEqual(ladder_inversions(readings), [])
+
+    def test_a_shadow_across_the_strip_shows_up_in_the_report(self) -> None:
+        # Darken the LEFT half, where the lighter patches are: that is what
+        # makes a light patch read darker than a darker one beside it.
+        # Shading the dark end instead only makes the ladder steeper.
+        frame = _photographed(WHOLE, exposure=0.85).astype(np.float32)
+        frame[:, : frame.shape[1] // 2] *= 0.45
+        text = report(np.clip(frame, 0, 255).astype(np.uint8))
+
+        self.assertIn("NOT MONOTONE", text)
+        self.assertIn("light is uneven", text)
+
+
+class ExposureChoiceTests(unittest.TestCase):
+    """Pick the longest exposure that still has an intact white point.
+
+    Longest, not middling: more light means less noise at the dark end, which
+    is where black, blue and dark green sit. The failure this guards against
+    is the opposite one -- an exposure so short that the dark patches sink
+    into noise and the ladder stops being monotone, which looked on a real
+    capture like 45% ink reading darker than 55%.
+    """
+
+    def test_picks_the_longest_unclipped_exposure(self) -> None:
+        from rig_check import best_exposure
+
+        self.assertEqual(
+            best_exposure([(167, 0.0), (333, 0.0), (500, 0.0), (750, 0.9)]), 500)
+
+    def test_ignores_exposures_whose_paper_could_not_be_read(self) -> None:
+        from rig_check import best_exposure
+
+        self.assertEqual(
+            best_exposure([(167, 0.0), (333, None), (500, None)]), 167)
+
+    def test_returns_none_when_everything_is_blown(self) -> None:
+        from rig_check import best_exposure
+
+        self.assertIsNone(best_exposure([(500, 0.5), (750, 0.9)]))
+
+    def test_a_little_clipping_is_tolerated(self) -> None:
+        from rig_check import CLIPPED_LIMIT, best_exposure
+
+        self.assertEqual(
+            best_exposure([(500, 0.0), (750, CLIPPED_LIMIT / 2)]), 750)
+
+    def test_every_candidate_is_a_whole_number_of_mains_periods(self) -> None:
+        from rig_check import FLICKER_PERIOD, flicker_exposures
+
+        for value in flicker_exposures():
+            periods = value / FLICKER_PERIOD
+            self.assertAlmostEqual(periods, round(periods), delta=0.01,
+                                   msg=f"{value} would band under 120 Hz light")
+
+
+class StillnessTests(unittest.TestCase):
+    """Still has to mean quiet relative to this camera's own noise.
+
+    A fixed threshold either never fires -- which it did, at a longer
+    exposure where sensor noise alone exceeded it -- or lets a moving hand
+    through on a quieter rig.
+    """
+
+    def test_threshold_follows_the_noise_floor(self) -> None:
+        from rig_check import STILL_NOISE_FACTOR, still_threshold
+
+        self.assertAlmostEqual(still_threshold([2.0] * 9), 2.0 * STILL_NOISE_FACTOR)
+
+    def test_a_silent_sensor_still_gets_a_floor(self) -> None:
+        from rig_check import MIN_STILL_DIFF, still_threshold
+
+        self.assertEqual(still_threshold([0.0, 0.0, 0.0]), MIN_STILL_DIFF)
+        self.assertEqual(still_threshold([]), MIN_STILL_DIFF)
+
+    def test_an_outlier_does_not_move_the_threshold(self) -> None:
+        from rig_check import still_threshold
+
+        # One frame with a hand in it must not raise the bar for every frame.
+        self.assertEqual(still_threshold([1.0] * 9 + [90.0]), still_threshold([1.0] * 9))
+
+    def test_a_run_of_quiet_frames_is_found(self) -> None:
+        from rig_check import first_still_index
+
+        diffs = [9.0] * 5 + [0.2] * 4
+        self.assertEqual(first_still_index(diffs, 1.0, run=4), 8)
+
+    def test_movement_restarts_the_run(self) -> None:
+        from rig_check import first_still_index
+
+        diffs = [0.2, 0.2, 0.2, 9.0, 0.2, 0.2, 0.2, 0.2]
+        self.assertEqual(first_still_index(diffs, 1.0, run=4), 7)
+
+    def test_never_settling_returns_nothing(self) -> None:
+        from rig_check import first_still_index
+
+        self.assertIsNone(first_still_index([9.0] * 50, 1.0, run=4))
+
+
 class ReportTests(unittest.TestCase):
     def test_the_report_says_so_when_the_sheet_runs_off(self) -> None:
         text = report(_photographed(CROPPED))

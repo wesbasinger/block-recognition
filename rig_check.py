@@ -37,6 +37,18 @@ SAMPLE_PIXELS = 48
 CLIPPED_VALUE = 250
 CLIPPED_LIMIT = 0.02  # fraction of a patch's pixels allowed to be saturated
 
+# Exposure is stepped in whole 120 Hz mains periods, so no candidate bands.
+FLICKER_PERIOD = 1e4 / 120
+FLICKER_STEPS = (2, 3, 4, 6, 8, 10, 12, 15, 18, 24, 30, 40, 50, 60)
+
+# "Still" has to be measured against the sensor's own noise, not against a
+# fixed number. A longer exposure, a darker scene or a different format all
+# move the noise floor, and a gate tuned for one of them either never fires
+# or lets a moving hand through. These say: quiet enough to be noise alone.
+STILL_RUN = 25  # consecutive quiet frames wanted
+STILL_NOISE_FACTOR = 1.8
+MIN_STILL_DIFF = 0.6
+
 
 @dataclass(frozen=True)
 class Reading:
@@ -61,6 +73,25 @@ class Reading:
     def lightness(self) -> float | None:
         """L*, on the usual 0-100 scale rather than OpenCV's 0-255."""
         return None if self.lab is None else self.lab[0] * 100 / 255
+
+
+def flicker_exposures() -> list[int]:
+    """Candidate exposures, each a whole number of mains periods."""
+    return [round(n * FLICKER_PERIOD) for n in FLICKER_STEPS]
+
+
+def best_exposure(candidates) -> int | None:
+    """The longest exposure whose bare-paper patch is not yet saturated.
+
+    Longest, not middling: more light means less noise in the dark patches,
+    and the dark end is where this project's hard colors live. Bare paper is
+    the right thing to protect because nothing on the sheet is brighter.
+    Candidates are (exposure, clipped fraction of the paper patch); a None
+    fraction means the patch could not be read at that exposure.
+    """
+    usable = [value for value, clipped in candidates
+              if clipped is not None and clipped <= CLIPPED_LIMIT]
+    return max(usable) if usable else None
 
 
 def _quad(transform: np.ndarray, x: float, y: float, w: float, h: float,
@@ -147,6 +178,21 @@ def relative_reflectance(readings: list[Reading]) -> list[float | None]:
             for r in readings]
 
 
+def ladder_inversions(readings: list[Reading]) -> list[tuple[int, int]]:
+    """Neighbouring patches where more ink came back lighter, not darker.
+
+    The ladder is printed in one pass, so its true order is known: every step
+    must read darker than the one before it. An inversion therefore cannot be
+    the printer. It means the light is not even along the strip, and that the
+    readings are describing the lighting rather than the ink -- which is worth
+    catching, because the numbers themselves look perfectly reasonable.
+    """
+    usable = [r for r in readings if r.usable]
+    return [(first.ink, second.ink)
+            for first, second in zip(usable, usable[1:])
+            if second.lightness >= first.lightness]
+
+
 def lighting_map(frame: np.ndarray, spec: GridSpec = DEFAULT_SPEC):
     """Per-cell L* of the active area, or None if the grid is not located.
 
@@ -229,10 +275,22 @@ def report(frame: np.ndarray, spec: GridSpec = DEFAULT_SPEC) -> str:
             lines.append(f"             {reading.ink:4d}  {reading.lightness:5.1f}  "
                          f"{reading.lab[1] - 128:+6.1f}  {reading.lab[2] - 128:+6.1f}"
                          f"   {share}")
+        inversions = ladder_inversions(readings)
+        if inversions:
+            pairs = ", ".join(f"{a}% reads lighter than {b}%" for a, b in inversions)
+            lines.append(f"\n             NOT MONOTONE: {pairs}")
+            lines.append("             more ink cannot print lighter, so the light "
+                         "is uneven along the strip")
+            lines.append("             and these readings describe the lighting, "
+                         "not the printer")
+
         cast = neutral_cast(readings)
         lines.append(f"\nWHITE BALANCE  every ladder patch is a neutral, so these "
                      f"should be 0.0, 0.0")
         lines.append(f"             measured a* {cast[0]:+.1f}   b* {cast[1]:+.1f}")
+        if inversions:
+            lines.append("             (uneven light shifts this too; fix the "
+                         "lighting before trusting it)")
 
     grid = lighting_map(frame, spec)
     lines.append("\nLIGHTING     the mat is one uniform tint, so this is the light alone")
@@ -250,40 +308,132 @@ def report(frame: np.ndarray, spec: GridSpec = DEFAULT_SPEC) -> str:
     return "\n".join(lines)
 
 
-def _still_frame(device: str, fmt: str, quiet_frames: int = 25):
+def still_threshold(noise_diffs) -> float:
+    """How quiet a frame-to-frame difference has to be to count as still."""
+    values = [float(value) for value in noise_diffs]
+    floor = float(np.median(values)) if values else 0.0
+    return max(MIN_STILL_DIFF, floor * STILL_NOISE_FACTOR)
+
+
+def first_still_index(diffs, threshold: float, run: int = STILL_RUN) -> int | None:
+    """Where a run of `run` consecutive quiet differences first completes."""
+    quiet = 0
+    for index, value in enumerate(diffs):
+        quiet = quiet + 1 if value < threshold else 0
+        if quiet >= run:
+            return index
+    return None
+
+
+def _set_exposure(device: str, value: int) -> None:
+    import subprocess
+
+    subprocess.run(
+        ["v4l2-ctl", "-d", device, f"--set-ctrl=exposure_time_absolute={value}"],
+        capture_output=True, text=True,
+    )
+
+
+def _paper_clipping(frame, spec: GridSpec):
+    """How much of the ladder's bare-paper patch is saturated, or None."""
+    transform = sheet_homography(frame, spec)
+    if transform is None:
+        return None
+    paper = next((r for r in ladder_readings(frame, transform, spec) if r.ink == 0),
+                 None)
+    return None if paper is None or not paper.seen else paper.clipped
+
+
+def choose_exposure(capture, device: str, spec: GridSpec = DEFAULT_SPEC):
+    """Step the exposure and settle on the longest one that keeps paper intact.
+
+    open_camera re-applies the project's locked controls, exposure included,
+    so a capture taken straight after opening is at whatever EXPOSURE_TIME
+    happens to say rather than at anything suited to the print in front of it.
+    """
+    candidates = []
+    for value in flicker_exposures():
+        _set_exposure(device, value)
+        for _ in range(8):
+            capture.read()
+        ok, frame = capture.read()
+        candidates.append((value, None if not ok else _paper_clipping(frame, spec)))
+    chosen = best_exposure(candidates)
+    if chosen is not None:
+        _set_exposure(device, chosen)
+    return chosen, candidates
+
+
+def _still_frame(device: str, fmt: str, quiet_frames: int = 25,
+                 exposure: int | str | None = None, spec: GridSpec = DEFAULT_SPEC):
     """A frame from after the scene stopped moving, so no hand is in it."""
     from camera import open_camera
 
     capture = open_camera(device, fmt)
     previous, still = None, 0
     try:
+        if exposure == "auto":
+            chosen, _ = choose_exposure(capture, device, spec)
+            print(f"exposure     auto-selected {chosen} "
+                  f"({chosen / 10:.1f} ms)" if chosen else
+                  "exposure     auto-select failed; leaving it as it was")
+        elif exposure is not None:
+            _set_exposure(device, int(exposure))
+            print(f"exposure     set to {exposure} ({int(exposure) / 10:.1f} ms)")
+
+        # Learn this camera's noise floor at this exposure before judging
+        # anything by it. A handful of frames is enough for a median.
+        floor_diffs, previous = [], None
+        for _ in range(20):
+            ok, frame = capture.read()
+            if not ok:
+                continue
+            small = cv2.cvtColor(cv2.resize(frame, (160, 120)),
+                                 cv2.COLOR_BGR2GRAY).astype(np.float32)
+            if previous is not None:
+                floor_diffs.append(float(np.abs(small - previous).mean()))
+            previous = small
+        threshold = still_threshold(floor_diffs)
+        print(f"stillness    noise floor {np.median(floor_diffs or [0]):.2f}, "
+              f"holding still means under {threshold:.2f}")
+        previous, best = None, 0.0
         for _ in range(400):
             ok, frame = capture.read()
             if not ok:
                 continue
             small = cv2.cvtColor(cv2.resize(frame, (160, 120)),
                                  cv2.COLOR_BGR2GRAY).astype(np.float32)
-            still = 0 if previous is None or float(np.abs(small - previous).mean()) >= 1.0 \
-                else still + 1
+            if previous is None:
+                difference = float("inf")
+            else:
+                difference = float(np.abs(small - previous).mean())
+                best = min(best, difference) if still or best else difference
+            still = still + 1 if difference < threshold else 0
             previous = small
             if still >= quiet_frames:
                 return frame
+        print(f"             quietest difference seen was {best:.2f}, "
+              f"against a threshold of {threshold:.2f}")
     finally:
         capture.release()
     return None
 
 
-def main(device: str, fmt: str, saved: str | None) -> int:
+def main(device: str, fmt: str, saved: str | None,
+         exposure: int | str | None = "auto", save: str | None = None) -> int:
     if saved:
         frame = cv2.imread(saved)
         if frame is None:
             print(f"FAIL: could not read {saved}")
             return 1
     else:
-        frame = _still_frame(device, fmt)
+        frame = _still_frame(device, fmt, exposure=exposure)
         if frame is None:
             print("FAIL: the scene never held still; is something moving in view?")
             return 1
+    if save:
+        cv2.imwrite(save, frame)
+        print(f"wrote        {save}")
     print(report(frame))
     return 0
 
@@ -297,5 +447,13 @@ if __name__ == "__main__":
     parser.add_argument("device", nargs="?", default="/dev/video2")
     parser.add_argument("--format", choices=FORMATS, default="MJPG")
     parser.add_argument("--frame", help="report on a saved image instead of the camera")
+    parser.add_argument("--exposure", default="auto",
+                        help="exposure_time_absolute, or 'auto' to pick the "
+                             "longest that leaves bare paper unclipped, or "
+                             "'keep' to leave the camera as opened")
+    parser.add_argument("--save", help="write the captured frame to this file")
     args = parser.parse_args()
-    raise SystemExit(main(args.device, args.format, args.frame))
+    exposure = None if args.exposure == "keep" else args.exposure
+    if exposure not in (None, "auto"):
+        exposure = int(exposure)
+    raise SystemExit(main(args.device, args.format, args.frame, exposure, args.save))

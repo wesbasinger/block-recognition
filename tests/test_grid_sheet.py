@@ -78,5 +78,102 @@ class MarkerDetectionTests(unittest.TestCase):
         )
 
 
+class PrintedPdfTests(unittest.TestCase):
+    """Rasterise the real PDF, since that is the thing that gets printed.
+
+    Marker detection once passed on hand-drawn geometry while failing on the
+    actual PDF: abutting rectangles leave a hairline seam when a real renderer
+    antialiases them, and a seam in a marker's black border hides it. Only
+    rendering the shipped file catches that.
+    """
+
+    DPI = 300
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import shutil
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        from grid_sheet import grid_sheet_pdf
+
+        if not shutil.which("pdftoppm"):
+            raise unittest.SkipTest("pdftoppm not installed")
+        cls._directory = tempfile.TemporaryDirectory()
+        base = Path(cls._directory.name)
+        (base / "sheet.pdf").write_bytes(grid_sheet_pdf(10, 10))
+        subprocess.run(
+            ["pdftoppm", "-r", str(cls.DPI), "-png",
+             str(base / "sheet.pdf"), str(base / "page")],
+            check=True, capture_output=True,
+        )
+        rendered = sorted(base.glob("page*.png"))
+        cls.image = cv2.imread(str(rendered[0]), cv2.IMREAD_GRAYSCALE)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if hasattr(cls, "_directory"):
+            cls._directory.cleanup()
+
+    @property
+    def px_per_mm(self) -> float:
+        return self.DPI / 25.4
+
+    def test_the_page_is_the_size_it_claims(self) -> None:
+        height, width = self.image.shape
+        self.assertAlmostEqual(width / self.px_per_mm, 144.0, delta=0.1)
+        self.assertAlmostEqual(height / self.px_per_mm, 162.0, delta=0.1)
+
+    def test_the_ruler_bar_really_is_100_mm(self) -> None:
+        # Everything else on the sheet is only as right as this is. The end
+        # ticks are drawn centred on the bar's ends, so rows below the bar's
+        # top edge read 0.2 mm long at each end; the narrowest row across the
+        # bar's thickness is the bar itself.
+        lengths = []
+        for offset_mm in np.arange(-0.15, 0.2, 0.02):
+            row = self.image[round((133 + offset_mm) * self.px_per_mm)]
+            dark = np.nonzero(row < 128)[0]
+            if len(dark) < 2:
+                continue
+            runs = np.split(dark, np.nonzero(np.diff(dark) > 2)[0] + 1)
+            longest = max(runs, key=len)
+            if (longest[-1] - longest[0]) / self.px_per_mm > 50:
+                lengths.append((longest[-1] - longest[0] + 1) / self.px_per_mm)
+
+        self.assertTrue(lengths, "no ruler bar found on the page")
+        self.assertAlmostEqual(min(lengths), 100.0, delta=0.05)
+
+    def test_every_marker_reads_off_the_printed_page(self) -> None:
+        self.assertEqual(_detect(cv2.cvtColor(self.image, cv2.COLOR_GRAY2BGR)),
+                         sorted(MARKER_IDS))
+
+    def test_every_marker_still_reads_at_camera_resolutions(self) -> None:
+        height, width = self.image.shape
+        for across in (1920, 1280, 900, 640):
+            small = cv2.resize(self.image, (across, round(height * across / width)),
+                               interpolation=cv2.INTER_AREA)
+            self.assertEqual(
+                _detect(cv2.cvtColor(small, cv2.COLOR_GRAY2BGR)), sorted(MARKER_IDS),
+                msg=f"markers lost at {across} px across the sheet",
+            )
+
+    def test_the_marker_borders_have_no_seams_in_them(self) -> None:
+        # The specific defect: one pale pixel inside a black border ring.
+        from grid_sheet import MARKER_MM, marker_origins
+
+        module = MARKER_MM / 6 * self.px_per_mm
+        for marker_id, x, y in marker_origins(10, 10):
+            x0, y0 = round(x * self.px_per_mm), round(y * self.px_per_mm)
+            side = round(MARKER_MM * self.px_per_mm)
+            crop = self.image[y0 : y0 + side, x0 : x0 + side]
+            inset = round(module * 0.25)
+            top = crop[inset : round(module) - inset, :]
+            left = crop[:, inset : round(module) - inset]
+            self.assertEqual((top > 128).sum(), 0, msg=f"seam in marker {marker_id} top")
+            self.assertEqual((left > 128).sum(), 0,
+                             msg=f"seam in marker {marker_id} left border")
+
+
 if __name__ == "__main__":
     unittest.main()

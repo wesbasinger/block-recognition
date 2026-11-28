@@ -81,7 +81,7 @@ def _update_game_state(
 
 
 def main() -> None:
-    capture = open_camera(CAMERA_DEVICE)
+    capture = open_camera(CAMERA_DEVICE, fmt="MJPG")
 
     cv2.namedWindow(PREVIEW_WINDOW, cv2.WINDOW_NORMAL)
     print(f"Make {TARGET_SUM}! Hold the matching rods steady for three seconds.")

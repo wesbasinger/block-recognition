@@ -61,7 +61,7 @@ def _print_bounds() -> None:
 
 
 def main() -> None:
-    capture = open_camera(CAMERA_DEVICE)
+    capture = open_camera(CAMERA_DEVICE, fmt="MJPG")
 
     cv2.namedWindow(CONTROL_WINDOW, cv2.WINDOW_NORMAL)
     cv2.namedWindow(PREVIEW_WINDOW, cv2.WINDOW_NORMAL)

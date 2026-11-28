@@ -66,22 +66,34 @@ def order_corners(points) -> np.ndarray:
     return ordered
 
 
-def grid_homography(points, spec: GridSpec = DEFAULT_SPEC) -> np.ndarray:
+def grid_homography(
+    points, spec: GridSpec = DEFAULT_SPEC, ordered: bool = False
+) -> np.ndarray:
     width, height = spec.size
     target = np.array(
         ((0, 0), (width, 0), (width, height), (0, height)), dtype=np.float32
     )
-    return cv2.getPerspectiveTransform(order_corners(points), target)
+    source = (np.asarray(points, dtype=np.float32).reshape(4, 2) if ordered
+              else order_corners(points))
+    return cv2.getPerspectiveTransform(source, target)
 
 
-def warp_to_grid(frame: np.ndarray, points, spec: GridSpec = DEFAULT_SPEC) -> np.ndarray:
-    """Warp the quad named by `points` to a top-down image of the whole grid."""
+def warp_to_grid(
+    frame: np.ndarray, points, spec: GridSpec = DEFAULT_SPEC, ordered: bool = False
+) -> np.ndarray:
+    """Warp the quad named by `points` to a top-down image of the whole grid.
+
+    Set `ordered` when the points are already top-left, top-right, bottom-right,
+    bottom-left of the *grid*, as corners_from_markers returns them. Sorting
+    those by where they fall in the image would pin the warp to the camera's
+    idea of up and silently rotate the board when the sheet is turned around.
+    """
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be a three-channel BGR image")
     # INTER_AREA averages the many camera pixels that fall in one warped pixel,
     # which costs nothing here and quiets sensor noise before classification.
     return cv2.warpPerspective(
-        frame, grid_homography(points, spec), spec.size, flags=cv2.INTER_AREA
+        frame, grid_homography(points, spec, ordered), spec.size, flags=cv2.INTER_AREA
     )
 
 
@@ -102,6 +114,63 @@ def cell_patch(
     top = row * spec.cell_pixels + margin
     left = col * spec.cell_pixels + margin
     return warped[top : top + side, left : left + side]
+
+
+def corners_from_markers(frame: np.ndarray, spec: GridSpec = DEFAULT_SPEC):
+    """Find the grid corners from the sheet's ArUco markers, or None.
+
+    Every detected marker corner is a point whose position on the sheet is
+    known in millimetres, so two markers already over-determine the homography
+    from sheet to image, and the grid corners are then just four more points
+    put through it. Using the corners rather than the marker centres means a
+    marker's own orientation carries information too.
+    """
+    import grid_sheet
+
+    detector = cv2.aruco.ArucoDetector(
+        cv2.aruco.getPredefinedDictionary(grid_sheet.MARKER_DICT)
+    )
+    found, ids, _ = detector.detectMarkers(
+        cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+    )
+    if ids is None:
+        return None
+
+    origins = {
+        marker_id: (x, y)
+        for marker_id, x, y in grid_sheet.marker_origins(spec.rows, spec.cols)
+    }
+    size = grid_sheet.MARKER_MM
+    sheet_points, image_points = [], []
+    for quad, marker_id in zip(found, ids.ravel()):
+        if int(marker_id) not in origins:
+            continue
+        x, y = origins[int(marker_id)]
+        # detectMarkers returns the corners in the marker's own order, so this
+        # pairing holds however the sheet is turned under the camera.
+        sheet_points.extend(
+            ((x, y), (x + size, y), (x + size, y + size), (x, y + size))
+        )
+        image_points.extend(quad.reshape(4, 2))
+
+    if len(sheet_points) < 8:  # fewer than two markers is not worth trusting
+        return None
+
+    transform, _ = cv2.findHomography(
+        np.array(sheet_points, dtype=np.float32),
+        np.array(image_points, dtype=np.float32),
+    )
+    if transform is None:
+        return None
+
+    left = top = grid_sheet.MARGIN_MM
+    right = left + spec.cols * grid_sheet.PITCH_MM
+    bottom = top + spec.rows * grid_sheet.PITCH_MM
+    grid_corners = np.array(
+        [[(left, top), (right, top), (right, bottom), (left, bottom)]],
+        dtype=np.float32,
+    )
+    return cv2.perspectiveTransform(grid_corners, transform).reshape(4, 2)
 
 
 def save_corners(path: str | Path, points) -> None:

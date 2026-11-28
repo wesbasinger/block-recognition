@@ -103,6 +103,79 @@ class CellPatchTests(unittest.TestCase):
                 cell_patch(warped, row, col)
 
 
+class CornersFromMarkersTests(unittest.TestCase):
+    """Recover the grid corners from a printed sheet seen at an angle."""
+
+    def _photographed_sheet(self, corners, px_per_mm=8.0, size=(720, 960)):
+        from grid_sheet import render_for_check, sheet_size
+
+        sheet = render_for_check(10, 10, px_per_mm)
+        height, width = sheet.shape[:2]
+        source = np.array(((0, 0), (width, 0), (width, height), (0, height)),
+                          dtype=np.float32)
+        transform = cv2.getPerspectiveTransform(source, np.array(corners, np.float32))
+        frame = cv2.warpPerspective(sheet, transform, (size[1], size[0]),
+                                    borderValue=(255, 255, 255))
+        # Where the grid corners truly landed, to compare the recovery against.
+        sheet_w, sheet_h = sheet_size(10, 10)
+        truth = np.array([[(22, 22), (122, 22), (122, 122), (22, 122)]],
+                         dtype=np.float32) * px_per_mm
+        return frame, cv2.perspectiveTransform(truth, transform).reshape(4, 2)
+
+    def test_finds_the_grid_corners_through_a_perspective_view(self) -> None:
+        from grid import corners_from_markers
+
+        frame, truth = self._photographed_sheet(
+            ((120, 70), (840, 110), (800, 640), (90, 600))
+        )
+        found = corners_from_markers(frame)
+
+        self.assertIsNotNone(found, "no markers found in the rendered sheet")
+        np.testing.assert_allclose(found, truth, atol=2.0)
+
+    def test_corners_come_back_in_the_sheets_order_not_the_cameras(self) -> None:
+        # The same sheet turned 180 degrees must give corners that still start
+        # at the sheet's own top-left, or the board silently reads upside down.
+        from grid import corners_from_markers
+
+        upright, _ = self._photographed_sheet(
+            ((120, 70), (840, 110), (800, 640), (90, 600))
+        )
+        turned = cv2.rotate(upright, cv2.ROTATE_180)
+
+        found = corners_from_markers(turned)
+        self.assertIsNotNone(found)
+        # Turned around, the sheet's top-left is now low and to the right.
+        centre = found.mean(axis=0)
+        self.assertGreater(found[0][0], centre[0])
+        self.assertGreater(found[0][1], centre[1])
+
+    def test_returns_none_when_the_sheet_is_not_in_view(self) -> None:
+        from grid import corners_from_markers
+
+        self.assertIsNone(
+            corners_from_markers(np.full((480, 640, 3), 200, dtype=np.uint8))
+        )
+
+    def test_warping_with_found_corners_squares_the_grid_up(self) -> None:
+        from grid import corners_from_markers, warp_to_grid
+
+        frame, _ = self._photographed_sheet(
+            ((120, 70), (840, 110), (800, 640), (90, 600))
+        )
+        warped = warp_to_grid(frame, corners_from_markers(frame), DEFAULT_SPEC,
+                              ordered=True)
+
+        # Printed grid lines should now sit on the cell boundaries.
+        column = warped[:, :, 0].mean(axis=0)
+        darkest = sorted(range(2, len(column) - 2),
+                         key=lambda i: column[i])[:8]
+        for index in darkest:
+            self.assertLess(min(abs(index - edge * DEFAULT_SPEC.cell_pixels)
+                                for edge in range(11)), 4,
+                            msg=f"a grid line landed at {index}, off the cell edges")
+
+
 class CornerFileTests(unittest.TestCase):
     def test_corners_survive_a_save_and_load(self) -> None:
         import tempfile

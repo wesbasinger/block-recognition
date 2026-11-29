@@ -11,6 +11,7 @@ nothing reports a reading it could not actually see.
 
     python rig_check.py /dev/video2          capture and report
     python rig_check.py --frame capture.png  report on a saved frame
+    python rig_check.py /dev/video2 --flat   empty board: save the light field
 """
 
 from __future__ import annotations
@@ -39,7 +40,13 @@ CLIPPED_LIMIT = 0.02  # fraction of a patch's pixels allowed to be saturated
 
 # Exposure is stepped in whole 120 Hz mains periods, so no candidate bands.
 FLICKER_PERIOD = 1e4 / 120
-FLICKER_STEPS = (2, 3, 4, 6, 8, 10, 12, 15, 18, 24, 30, 40, 50, 60)
+FLICKER_STEPS = (1, 2, 3, 4, 6, 8, 10, 12, 15, 18, 24, 30, 40, 50, 60)
+# Shorter than one mains period, so these band under mains-driven light. They
+# are only tried when every flicker-safe step clips the paper, which is what a
+# bright DC-driven LED hood does: under it the room supplies ~2% of the light,
+# too little for its flicker to show, and the shortest safe step was already
+# blowing out the blue channel.
+SHORT_EXPOSURES = (10, 15, 20, 30, 40, 60)
 
 # "Still" has to be measured against the sensor's own noise, not against a
 # fixed number. A longer exposure, a darker scene or a different format all
@@ -202,11 +209,7 @@ def lighting_map(frame: np.ndarray, spec: GridSpec = DEFAULT_SPEC):
     corners = corners_from_markers(frame, spec)
     if corners is None:
         return None
-    from grid import cell_patch
-
-    warped = warp_to_grid(frame, corners, spec, ordered=True)
-    return np.array([[patch_lab(cell_patch(warped, row, col, spec))[0][0] * 100 / 255
-                      for col in range(spec.cols)] for row in range(spec.rows)])
+    return lighting_map_warped(warp_to_grid(frame, corners, spec, ordered=True), spec)
 
 
 def neutral_cast(readings: list[Reading]) -> tuple[float, float] | None:
@@ -350,18 +353,39 @@ def choose_exposure(capture, device: str, spec: GridSpec = DEFAULT_SPEC):
     open_camera re-applies the project's locked controls, exposure included,
     so a capture taken straight after opening is at whatever EXPOSURE_TIME
     happens to say rather than at anything suited to the print in front of it.
+
+    Flicker-safe steps are tried first. Only if all of them clip are steps
+    shorter than one mains period tried; ``flicker_safe`` in the result says
+    which kind was chosen. If nothing works, the exposure the camera had
+    before is put back -- leaving it at the last step swept (the longest)
+    turned a failed choice into a solid white frame that looked like a
+    camera fault.
     """
-    candidates = []
-    for value in flicker_exposures():
-        _set_exposure(device, value)
-        for _ in range(8):
-            capture.read()
-        ok, frame = capture.read()
-        candidates.append((value, None if not ok else _paper_clipping(frame, spec)))
-    chosen = best_exposure(candidates)
+    from camera import read_controls
+
+    before = read_controls(device).get("exposure_time_absolute")
+
+    def sweep(values):
+        found = []
+        for value in values:
+            _set_exposure(device, value)
+            for _ in range(8):
+                capture.read()
+            ok, frame = capture.read()
+            found.append((value, None if not ok else _paper_clipping(frame, spec)))
+        return found
+
+    candidates = sweep(flicker_exposures())
+    chosen, flicker_safe = best_exposure(candidates), True
+    if chosen is None:
+        short = sweep(SHORT_EXPOSURES)
+        candidates = short + candidates
+        chosen, flicker_safe = best_exposure(short), False
     if chosen is not None:
         _set_exposure(device, chosen)
-    return chosen, candidates
+    elif before is not None:
+        _set_exposure(device, before)
+    return chosen, candidates, flicker_safe
 
 
 def _still_frame(device: str, fmt: str, quiet_frames: int = 25,
@@ -373,10 +397,19 @@ def _still_frame(device: str, fmt: str, quiet_frames: int = 25,
     previous, still = None, 0
     try:
         if exposure == "auto":
-            chosen, _ = choose_exposure(capture, device, spec)
-            print(f"exposure     auto-selected {chosen} "
-                  f"({chosen / 10:.1f} ms)" if chosen else
-                  "exposure     auto-select failed; leaving it as it was")
+            chosen, candidates, flicker_safe = choose_exposure(capture, device, spec)
+            if chosen is None:
+                unread = all(clipped is None for _, clipped in candidates)
+                print("exposure     auto-select failed: " +
+                      ("the bare-paper patch was never found; is the sheet in view?"
+                       if unread else
+                       "bare paper clipped at every exposure tried, down to "
+                       f"{min(SHORT_EXPOSURES)}") + "; exposure put back as it was")
+            else:
+                print(f"exposure     auto-selected {chosen} ({chosen / 10:.1f} ms)" +
+                      ("" if flicker_safe else
+                       ", shorter than one mains period: fine under DC LEDs, "
+                       "bands under room light"))
         elif exposure is not None:
             _set_exposure(device, int(exposure))
             print(f"exposure     set to {exposure} ({int(exposure) / 10:.1f} ms)")
@@ -419,8 +452,42 @@ def _still_frame(device: str, fmt: str, quiet_frames: int = 25,
     return None
 
 
+def capture_flat(frame: np.ndarray, exposure: int | None,
+                 path: str | None = None, spec: GridSpec = DEFAULT_SPEC) -> int:
+    """Measure and save the light field from a frame of the empty board."""
+    import flat_field
+
+    corners = corners_from_markers(frame, spec)
+    if corners is None:
+        print("FAIL: fewer than two ArUco markers found; cannot place the grid.")
+        return 1
+    try:
+        flat = flat_field.measure(frame, corners, spec)
+    except ValueError as error:
+        print(f"FAIL: {error}")
+        return 1
+    path = path or flat_field.FLAT_FIELD_FILE
+    flat_field.save(path, flat, exposure)
+    warped = warp_to_grid(frame, corners, spec, ordered=True)
+    before = lighting_map_warped(warped, spec)
+    after = lighting_map_warped(flat_field.correct(warped, flat, corners, spec), spec)
+    print(f"flat field   saved to {path} (exposure {exposure or 'unknown'})")
+    print(f"             bare mat L* spread {before.max() - before.min():.1f} as seen, "
+          f"{after.max() - after.min():.1f} after correction")
+    return 0
+
+
+def lighting_map_warped(warped: np.ndarray, spec: GridSpec = DEFAULT_SPEC):
+    """Per-cell L* of an already-warped grid."""
+    from grid import cell_patch
+
+    return np.array([[patch_lab(cell_patch(warped, row, col, spec))[0][0] * 100 / 255
+                      for col in range(spec.cols)] for row in range(spec.rows)])
+
+
 def main(device: str, fmt: str, saved: str | None,
-         exposure: int | str | None = "auto", save: str | None = None) -> int:
+         exposure: int | str | None = "auto", save: str | None = None,
+         flat: bool = False) -> int:
     if saved:
         frame = cv2.imread(saved)
         if frame is None:
@@ -434,6 +501,8 @@ def main(device: str, fmt: str, saved: str | None,
     if save:
         cv2.imwrite(save, frame)
         print(f"wrote        {save}")
+    if flat:
+        return capture_flat(frame, exposure if isinstance(exposure, int) else None)
     print(report(frame))
     return 0
 
@@ -441,19 +510,26 @@ def main(device: str, fmt: str, saved: str | None,
 if __name__ == "__main__":
     import argparse
 
-    from camera import FORMATS
+    from camera import EXPOSURE_TIME, FORMATS
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("device", nargs="?", default="/dev/video2")
     parser.add_argument("--format", choices=FORMATS, default="MJPG")
     parser.add_argument("--frame", help="report on a saved image instead of the camera")
-    parser.add_argument("--exposure", default="auto",
+    parser.add_argument("--exposure", default=None,
                         help="exposure_time_absolute, or 'auto' to pick the "
                              "longest that leaves bare paper unclipped, or "
-                             "'keep' to leave the camera as opened")
+                             "'keep' to leave the camera as opened (default: "
+                             "auto, or EXPOSURE_TIME with --flat)")
     parser.add_argument("--save", help="write the captured frame to this file")
+    parser.add_argument("--flat", action="store_true",
+                        help="the board is empty: measure the light field and save "
+                             "it for block_list to divide out. Captured at the "
+                             "camera's EXPOSURE_TIME, the exposure readings use")
     args = parser.parse_args()
-    exposure = None if args.exposure == "keep" else args.exposure
+    exposure = args.exposure or (str(EXPOSURE_TIME) if args.flat else "auto")
+    exposure = None if exposure == "keep" else exposure
     if exposure not in (None, "auto"):
         exposure = int(exposure)
-    raise SystemExit(main(args.device, args.format, args.frame, exposure, args.save))
+    raise SystemExit(main(args.device, args.format, args.frame, exposure, args.save,
+                          args.flat))

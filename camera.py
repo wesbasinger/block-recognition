@@ -18,10 +18,13 @@ import time
 
 import cv2
 
-# Placeholders until the LED hood is built; tune EXPOSURE_TIME and
-# WB_TEMPERATURE under the LEDs (Phase 0 rig checks).
+# EXPOSURE_TIME is still a placeholder; tune it under the LEDs (Phase 0 rig checks).
 EXPOSURE_TIME = 167  # 100 us units -> 16.7 ms, two 120 Hz flicker periods under room light
-WB_TEMPERATURE = 4600  # kelvin, 2800-6500
+# The hood's strip is 6500 K, and this camera's scale runs warm: even at its
+# maximum the bare paper reads b* -18, against -30 at 4600. 6500 is as close
+# to neutral as the camera gets; the rest is calibrated out by references
+# measured under the same light.
+WB_TEMPERATURE = 6500  # kelvin, 2800-6500
 
 # Applied in this order: auto modes must be off before their manual values stick.
 LOCKED_CONTROLS: list[tuple[str, int]] = [

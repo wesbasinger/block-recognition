@@ -18,3 +18,4 @@ captures/
 grid_corners.json
 cell_references.json
 capture_*.png
+flat_field.npz

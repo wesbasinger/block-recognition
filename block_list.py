@@ -11,7 +11,12 @@ Cells the classifier could not name, and cells in a patch that will not resolve,
 both end up in unassigned_cells. The system reports what it cannot explain.
 
 Print a block list for a saved frame:
+    python block_list.py frame.png                  grid found from the markers
     python block_list.py frame.png --corners grid_corners.json
+
+The light is divided out with flat_field.npz when it exists, and references
+come from cell_references.json; both are measured on the rig (rig_check.py
+--flat, then a known layout through cell_classifier.sample_references).
 """
 
 from __future__ import annotations
@@ -176,14 +181,37 @@ def to_json_line(payload: dict) -> str:
     return json.dumps(payload)
 
 
-def _print_block_list(image_path: str, corners_path: str, rows: int, cols: int) -> int:
+def read_board(frame, spec, references=None, flat=None, corners=None, ordered=True):
+    """Classified cells of a frame: warp, divide out the light, classify.
+
+    `corners` defaults to the ones the sheet's markers give, which come back in
+    the sheet's own order. `flat` is a flat_field.load() result, or None to
+    read the frame as the light left it.
+    """
+    import flat_field
+    from cell_classifier import classify_grid
+    from grid import corners_from_markers, warp_to_grid
+
+    if corners is None:
+        corners, ordered = corners_from_markers(frame, spec), True
+        if corners is None:
+            raise ValueError("fewer than two ArUco markers found")
+    warped = warp_to_grid(frame, corners, spec, ordered=ordered)
+    if flat is not None:
+        warped = flat_field.correct(warped, flat, corners, spec, ordered=ordered)
+    return classify_grid(warped, spec, references)
+
+
+def _print_block_list(image_path: str, corners_path: str | None, rows: int,
+                      cols: int) -> int:
     import sys
     from pathlib import Path
 
     import cv2
 
-    from cell_classifier import REFERENCES_FILE, classify_grid, load_references
-    from grid import GridSpec, load_corners, warp_to_grid
+    import flat_field
+    from cell_classifier import REFERENCES_FILE, load_references
+    from grid import GridSpec, load_corners
 
     frame = cv2.imread(image_path)
     if frame is None:
@@ -196,19 +224,29 @@ def _print_block_list(image_path: str, corners_path: str, rows: int, cols: int) 
     else:
         print(f"block_list: WARNING no {REFERENCES_FILE}; using the room-light "
               "placeholder table, which misreads a real mat", file=sys.stderr)
-    warped = warp_to_grid(frame, load_corners(corners_path), spec)
-    print(to_json_line(block_list(classify_grid(warped, spec, references))))
+    flat = None
+    if Path(flat_field.FLAT_FIELD_FILE).exists():
+        flat = flat_field.load(flat_field.FLAT_FIELD_FILE)
+    else:
+        print(f"block_list: WARNING no {flat_field.FLAT_FIELD_FILE}; reading without "
+              "dividing out the light (rig_check.py --flat makes one)", file=sys.stderr)
+    corners = load_corners(corners_path) if corners_path else None
+    try:
+        labels = read_board(frame, spec, references, flat, corners, ordered=False)
+    except ValueError as error:
+        print(f"FAIL: {error}; pass --corners to place the grid by hand")
+        return 1
+    print(to_json_line(block_list(labels)))
     return 0
 
 
 if __name__ == "__main__":
     import argparse
 
-    from grid import CORNERS_FILE
-
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("image", help="a saved frame to read")
-    parser.add_argument("--corners", default=CORNERS_FILE)
+    parser.add_argument("--corners", default=None,
+                        help="a saved corners file; default: find the sheet's markers")
     parser.add_argument("--rows", type=int, default=10)
     parser.add_argument("--cols", type=int, default=10)
     args = parser.parse_args()

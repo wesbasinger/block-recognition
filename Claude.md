@@ -139,9 +139,9 @@ Camera recognition is the primary path. Reasons:
 - **Use the grid.** Blocks sit on a printed 1 cm grid against a corner fence. Find the grid corners (printed fiducial marks), warp the image to a top-down grid, and classify each cell.
 - **Wait for stillness.** Only report after the image has been stable for a short time, so hands moving don't cause false readings.
 
-### Open choice: view from below or above
+### View: from above (decided 1 Dec 2026)
 
-Phase 0 tests both on the bench before committing:
+**Decided: from above.** Bench tests of the view from below showed it has no controllable empty background (see the Decisions log and `hardware_brief.md`). The two options as originally framed:
 
 - **From below** (camera under a clear or lightly frosted acrylic top, inside a closed lit box). Lighting is fully controlled, hands never block the view, and every block is at the same focal distance. It only sees block footprints. Since stacking and volume are out of scope, that's not a drawback. At full size, one camera under a 25 in board would need a box roughly 45 cm (18 in) deep with a typical lens, so a full-size version would use several cameras tiled together (e.g. 2 × 2 or 3 × 3) or a very wide lens with distortion correction.
 - **From above** (camera on an arm over the board, with a hood or controlled lighting). It can see the scored lines on base-10 rods and flats. One camera on an arm about 45–50 cm high can cover the full 25 in board, like a large document camera. It's more exposed to room light and to hands blocking the view.
@@ -155,7 +155,7 @@ At full size, a 1080p camera covering 63 cm gives roughly 17–30 pixels per 1 c
    - Build a cheap lighting enclosure (LED strip, diffuser, printed or cardboard hood/box) and lock exposure and white balance. Set `EXPOSURE_TIME` from `python camera.py /dev/video2 --sweep` under the LEDs, and `WB_TEMPERATURE` from the same run's per-channel means (B, G and R should land close together on the bare mat).
    - Capture a labeled dataset, with a ground-truth block-list file per image, from above and, if practical, from below. Black and dark green rods should be well represented.
    - Run the current `rod_vision.py` on it to get a baseline accuracy number.
-   - Decide which view to use.
+   - Decide which view to use. **Done 1 Dec 2026: from above.**
 1. **MVP.**
    - Grid-cell classifier: warp the image to the grid, classify each cell, group cells into rods. Compare it to the baseline. The whole path is built and runs end to end on synthetic boards — `grid.py`, `cell_classifier.py`, `block_list.py`, 48 unit tests — so what remains is real: build the tray, measure the reference table on it, and get a ground-truth labeled set to score against. No number from this code means anything until then.
    - Measure the reference color table on the finished rig with `sample_references` and save it; the table in the module is a room-light placeholder that misreads a bare mat. **Done 29 Nov** from the staircase under the LED loop, flat-field corrected; saved to `cell_references.json`. Re-measure (and recapture the flat field with `rig_check.py --flat` on an empty board) whenever the hood, loop, camera height or exposure changes.
@@ -176,6 +176,8 @@ At full size, a 1080p camera covering 63 cm gives roughly 17–30 pixels per 1 c
 | Option | Status | Why |
 |---|---|---|
 | Camera recognition | **Chosen** | Cost stays roughly flat as the grid grows; sees color, shape and seams. The first prototype worked for bright colors despite uncontrolled lighting. Its failures (black rods, shadows, hands) are lighting and placement problems, not limits of the camera approach. |
+| View: camera above the board | **Chosen** (1 Dec 2026) | Already separates all ten colours by ≥16 Lab units (black/dark green 52) on the printed grey mat. Its one open problem, shadows beside rods from the uneven taped loop, is what the printed ring holder (`fixtures/led_ring_holder.py`) is for. Next build: that holder, the printed mat on a rigid board with a fence, and the box as a hood sprayed matte black inside. |
+| View: camera below, through glass | **Dropped** (1 Dec 2026) | Removing the wax paper fixed the haze (brown's chroma roughly doubled), and there are no shadows. But there's no workable empty background. Anything lying on the glass is where the rods go, so a background must sit ≥1 cm above them: dim (fabric there read L\*7–9), lopsided (3× across the frame on the glass), and where hands go. With nothing there, black read 3.1 Lab units from an empty cell, against the 8 the classifier needs. Exposure can't fix that, since the ratio holds. A grey box interior only adds reflected haze. Full numbers in `hardware_brief.md`, "Follow-up tests". |
 | Lighting: small LED loop around the lens, ~24 cm hood | **Chosen** (29 Nov 2026) | A strip around the hood's top edge left inside corners at ~50% light, reading as dark green; light has to come from within ~15° of the lens axis to clear 1 cm walls. The loop gets corners to 82–92%. |
 | Flat-field correction from an empty-board capture | **Chosen** (29 Nov 2026) | The near-axis loop is less even (58% min/max). Dividing out an empty-board capture brought brown/red from 16 to 42 Lab units apart. Recapture whenever the rig changes. |
 | 6500 K strip, corrected by calibration rather than replaced | **For now** (29 Nov 2026) | Cast is constant and absorbed by the reference table; costs ~¾ stop on red/green. Swap to 4000 K or add ½ CTO if dark rods prove marginal on the labeled set. |
@@ -236,4 +238,4 @@ At full size, a 1080p camera covering 63 cm gives roughly 17–30 pixels per 1 c
 
 ## Open questions
 
-- Which view, from above or below? Decided in Phase 0 by bench test.
+- ~~Which view, from above or below?~~ From above, decided 1 Dec 2026 by bench test.
